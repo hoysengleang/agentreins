@@ -1,0 +1,142 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { Store } from "../src/store.js";
+import type { AgentEvent, EventType } from "../src/normalize.js";
+import { tempDir } from "./helpers.js";
+
+let ts = 1_000;
+function ev(type: EventType, extra: Partial<AgentEvent> = {}): AgentEvent {
+  return { v: 0, ts: Date.now() / 1000 + ts++, source: "claude-code", project: "shop", session_id: "s1", agent_id: "main", type, ...extra };
+}
+const cost = (session_id: string, cost_usd: number, agent_id = "main") => ({
+  session_id, agent_id, model: "claude-sonnet-5", cost_usd, input_tokens: 10, output_tokens: 2, cache_read_tokens: 1, cache_creation_tokens: 0,
+});
+const agent = (s: Store, agent_id = "main", session_id = "s1") =>
+  s.project("shop").sessions.find((x) => x.session_id === session_id)!.agents.find((a) => a.agent_id === agent_id)!;
+
+test("recording events keeps session and agent rows up to date", () => {
+  const s = new Store(":memory:");
+  s.record(ev("prompt", { summary: "fix the cart" }), "/home/a/shop");
+  s.record(ev("tool_call", { tool: "Bash", summary: "npm test" }), "/home/a/shop");
+  s.record(ev("tool_call", { tool: "Read", summary: "src/cart.ts" }), "/home/a/shop");
+
+  assert.equal(s.projectDir("shop"), "/home/a/shop");
+  assert.equal(s.projectDir("nope"), null);
+  const a = agent(s);
+  assert.equal(a.status, "running");
+  assert.equal(a.tool_calls, 2);
+  assert.equal(a.last_tool, "Read");
+  assert.equal(a.last_summary, "src/cart.ts");
+  assert.equal(s.project("shop").events.length, 3);
+  assert.deepEqual(s.projects().map((p) => [p.project, p.sessions, p.running_agents]), [["shop", 1, 1]]);
+});
+
+test("agent status follows its events", () => {
+  const s = new Store(":memory:");
+  s.record(ev("agent_start", { agent_id: "a1", agent_type: "tester" }), null);
+  assert.equal(agent(s, "a1").status, "running");
+  assert.equal(agent(s, "a1").agent_type, "tester");
+  s.record(ev("permission", { agent_id: "a1", tool: "Bash" }), null);
+  assert.equal(agent(s, "a1").status, "waiting");
+  assert.equal(s.projects()[0].waiting_agents, 1);
+  assert.equal(s.dismissWaiting("s1", "a1"), true);
+  assert.equal(agent(s, "a1").status, "running");
+  assert.equal(s.dismissWaiting("s1", "a1"), false);
+  s.record(ev("agent_stop", { agent_id: "a1" }), null);
+  assert.equal(agent(s, "a1").status, "done");
+  s.record(ev("stop"), null);
+  assert.equal(agent(s).status, "idle");
+});
+
+test("'stopped' sticks until a new prompt", () => {
+  const s = new Store(":memory:");
+  s.record(ev("tool_call"), null);
+  s.markStopped("s1", "main");
+  s.record(ev("tool_result"), null);
+  assert.equal(agent(s).status, "stopped");
+  s.record(ev("prompt"), null);
+  assert.equal(agent(s).status, "running");
+});
+
+test("a stopped tool call is not counted", () => {
+  const s = new Store(":memory:");
+  s.record(ev("tool_call", { tool: "Bash", summary: "rm -rf build", decision: "stop" }), null);
+  assert.equal(agent(s).tool_calls, 0);
+  assert.equal(agent(s).last_tool, null);
+});
+
+test("stops target one agent or the whole session", () => {
+  const s = new Store(":memory:");
+  s.record(ev("tool_call"), null);
+  s.record(ev("agent_start", { agent_id: "a1" }), null);
+
+  assert.equal(s.requestStop("nope"), false);
+  assert.equal(s.requestStop("s1", "ghost"), false);
+
+  assert.equal(s.requestStop("s1", "a1"), true);
+  assert.equal(s.stopPending("s1", "a1"), true);
+  assert.equal(s.stopPending("s1", "main"), false);
+  s.clearStop("s1", "a1");
+  assert.equal(s.stopPending("s1", "a1"), false);
+
+  assert.equal(s.requestStop("s1"), true);
+  assert.equal(s.stopPending("s1", "main"), true);
+  assert.equal(s.stopPending("s1", "a1"), true);
+  s.clearStop("s1");
+  assert.equal(s.stopPending("s1", "main"), false);
+  assert.equal(s.stopPending("s1", "a1"), false);
+});
+
+test("cost is added per agent, only for sessions seen through hooks", () => {
+  const s = new Store(":memory:");
+  assert.equal(s.addCost(cost("s1", 1)), false);
+  s.record(ev("prompt"), null);
+  assert.equal(s.addCost(cost("s1", 0.25)), true);
+  assert.equal(s.addCost(cost("s1", 0.5, "a1")), true);
+  assert.equal(s.addCost(cost("s1", 0.25)), true);
+  assert.equal(s.session("s1")!.cost_usd, 1);
+  assert.equal(agent(s).cost_usd, 0.5);
+  assert.equal(agent(s).input_tokens, 20);
+  assert.equal(agent(s, "a1").model, "claude-sonnet-5");
+});
+
+test("budgets: default per session, over-budget check, editable", () => {
+  const s = new Store(":memory:", { defaultBudget: 1 });
+  s.record(ev("prompt"), null);
+  assert.equal(s.session("s1")!.budget_usd, 1);
+  s.addCost(cost("s1", 0.99));
+  assert.equal(s.overBudget("s1"), null);
+  s.addCost(cost("s1", 0.01));
+  assert.equal(s.overBudget("s1"), 1);
+  assert.equal(s.setBudget("s1", 5), true);
+  assert.equal(s.overBudget("s1"), null);
+  assert.equal(s.setBudget("s1", null), true);
+  assert.equal(s.overBudget("s1"), null);
+  assert.equal(s.setBudget("nope", 5), false);
+});
+
+test("session_end marks the session ended; a later event reopens it", () => {
+  const s = new Store(":memory:");
+  s.record(ev("prompt"), null);
+  s.record(ev("session_end"), null);
+  assert.ok(s.session("s1")!.ended);
+  assert.equal(s.projects()[0].running_agents, 0);
+  s.record(ev("prompt"), null);
+  assert.equal(s.session("s1")!.ended, null);
+});
+
+test("events older than 30 days are deleted at startup; sessions are kept", () => {
+  const db = join(tempDir(), "nested", "agentreins.db");
+  const day = 86400;
+  const now = Date.now() / 1000;
+  const first = new Store(db);
+  first.record(ev("prompt", { ts: now - 31 * day, summary: "old" }), null);
+  first.record(ev("prompt", { ts: now - 29 * day, summary: "recent" }), null);
+  first.close();
+
+  const second = new Store(db);
+  assert.deepEqual(second.project("shop").events.map((e: any) => e.summary), ["recent"]);
+  assert.ok(second.session("s1"));
+  second.close();
+});

@@ -6,7 +6,7 @@ Nothing is public yet. `package.json` keeps `"private": true`, the git history i
 
 ## In scope (built in v0.1)
 
-Everything below is in the code today and builds (`npm run typecheck` and `npm run build` pass on Node 26.13.1).
+Everything below is in the code today and builds (`npm run typecheck`, `npm run build` and `npm test` pass on Node 26.13.1).
 
 ### Connect to Claude Code
 
@@ -64,7 +64,7 @@ Deferred on purpose. Do not start these until v0.1 is released or the owner re-s
 
 ## Known gaps (candidates for next week)
 
-- **No automated tests.** There is no `test` script; v0.1 was checked by hand against Claude Code 2.1.346.
+- ~~No automated tests.~~ Added 2026-12-21: `npm test` runs 49 tests with `node:test` (via `tsx`) over hooks, `init`/`remove`, `cost on`/`off`, hiring, the store, and the server's security checks, Stop, budgets and approvals. The office page (`ui/`) has no automated tests; it is still checked by hand.
 - Telemetry accepts http/json only; protobuf exports are ignored with a one-time warning.
 - Costs are Claude Code's own estimates.
 - Wardrobe choices don't follow the user across browsers.
@@ -79,4 +79,4 @@ Each step needs the owner's explicit OK, in this order:
 3. Create the public GitHub repo (`hoysengleang/agentreins`) and push.
 4. Remove `"private": true` from `package.json`, `npm login`, `npm publish`.
 
-Before step 4, re-run `npm run typecheck && npm run build` and a manual end-to-end check (start, `init` in a test project, a sub-agent task, Stop, an approval, `cost on`).
+Before step 4, re-run `npm run typecheck && npm test && npm run build` and a manual end-to-end check (start, `init` in a test project, a sub-agent task, Stop, an approval, `cost on`).
