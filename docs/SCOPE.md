@@ -1,8 +1,8 @@
 # agentreins v0.1: current scope
 
-Status: **scope frozen, unreleased.** Marked 2026-12-20. Improvements resume the week of 2026-12-28.
+Status: **scope frozen; source public on GitHub, not on npm yet.** Scope marked 2026-12-20.
 
-Nothing is public yet. `package.json` keeps `"private": true`, the git history is local only, and there is no GitHub repo and no npm package. Do not commit, push or publish until the owner says so (see [Release gate](#release-gate)).
+The source is at https://github.com/hoysengleang/agentreins. `package.json` keeps `"private": true` and there is no npm package yet; publishing waits for the owner's OK (see [Release gate](#release-gate)).
 
 ## In scope (built in v0.1)
 
@@ -76,7 +76,7 @@ Each step needs the owner's explicit OK, in this order:
 
 1. ~~Decide whether `docs/Agent mission control research.md` ships in the public repo.~~ Done 2026-12-21: it stays out (listed in `.gitignore`).
 2. ~~First git commit on a branch.~~ Done 2026-12-21: local only, no remote. Branch is `main`.
-3. Create the public GitHub repo (`hoysengleang/agentreins`) and push.
+3. ~~Create the public GitHub repo (`hoysengleang/agentreins`) and push.~~ Done 2026-12-21.
 4. Remove `"private": true` from `package.json`, `npm login`, `npm publish`.
 
 Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).
