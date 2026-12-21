@@ -2,9 +2,9 @@
 
 **A live 3D office where you watch your coding agents work, and stop any of them with one click.**
 
-> **Status:** v0.1, not released yet. See [docs/SCOPE.md](docs/SCOPE.md) for what's in and out of this version.
+> **Status:** v0.1, an early release. See [Limits](#limits) for what it doesn't do yet.
 
-![The agentreins office: two teams at their desks, one agent standing at the lead's desk asking for permission, two leads on the lounge sofa, with spend per team and per agent](docs/img/office.png)
+![The agentreins office: two teams at their desks, one agent standing at the lead's desk asking for permission, two leads on the lounge sofa, with spend per team and per agent](https://raw.githubusercontent.com/hoysengleang/agentreins/main/docs/img/office.png)
 
 Every Claude Code session becomes a team in the office. The lead (the main agent) sits at the big desk; each sub-agent it starts walks in through the door and takes a desk. Each monitor shows the work, and a ring on the floor shows the state:
 
@@ -97,7 +97,7 @@ If you change the port, run `init` and `cost on` with the same `--port`. Run `in
 
 ## Limits
 
-- Claude Code only, for now. Tested with Claude Code 2.1.346.
+- Claude Code only, for now. Tested with Claude Code 2.1.346 on Linux, with Node.js 22 and 26. macOS and Windows haven't been tried yet.
 - A stop takes effect at the agent's next step, not in the middle of a running command.
 - Sub-agents started by other sub-agents sit with the same team; hooks don't say who started whom.
 - Costs are Claude Code's own estimates.
@@ -115,6 +115,7 @@ npm install
 npm run dev        # run from source with tsx
 npm run build      # compile to dist/
 npm run typecheck
+npm test           # node:test, no network or Claude Code needed
 ```
 
 The page is plain JavaScript and canvas in `ui/`, with no build step: `scene.js` (the isometric drawing kit: furniture and people), `office.js` (the floor plan, who sits where, walking), `app.js` (panels and live updates) and `style.css`.

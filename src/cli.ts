@@ -3,9 +3,15 @@ import { parseArgs } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { startServer } from "./server.js";
 import { init, remove } from "./init.js";
 import { costOff, costOn } from "./cost.js";
+
+// node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 13)) {
+  console.error(`agentreins needs Node.js 22.13 or later; this is ${process.version}.`);
+  process.exit(1);
+}
 
 const HELP = `agentreins: a live 3D office where you watch and stop your coding agents and their sub-agents.
 
@@ -58,6 +64,11 @@ try {
     if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) throw new Error(`invalid budget: ${values.budget}`);
     const approveWait = Number(values["approve-wait"] ?? 90);
     if (!Number.isInteger(approveWait) || approveWait < 0 || approveWait > 110) throw new Error("--approve-wait must be 0 to 110 seconds");
+    // Node 22 and 24 call node:sqlite experimental on every run; hide that one warning, keep all others.
+    const emitWarning = process.emitWarning;
+    process.emitWarning = ((warning: string | Error, ...rest: any[]) =>
+      String(warning).startsWith("SQLite is an experimental feature") ? undefined : (emitWarning as any).call(process, warning, ...rest)) as typeof process.emitWarning;
+    const { startServer } = await import("./server.js");
     startServer({ port, host: "127.0.0.1", dbPath, defaultBudget: budget, approveWait });
   } else if (command === "init") {
     init({ dir: arg ?? ".", port, shared: values.shared, project: values.project });
