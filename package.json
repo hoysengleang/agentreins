@@ -1,0 +1,38 @@
+{
+  "name": "agentreins",
+  "version": "0.1.0",
+  "description": "Watch and stop your coding agents and their sub-agents, per project. Local web page fed by Claude Code hooks.",
+  "scripts": {
+    "start": "node dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "dev": "tsx src/cli.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "agents",
+    "sub-agents",
+    "hooks",
+    "observability",
+    "dashboard",
+    "claude-code"
+  ],
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  },
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "agentreins": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "ui"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  }
+}

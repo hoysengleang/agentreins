@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentreins</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%232f5d46'/%3E%3Cpath d='M9 22c0-8 5-13 14-13-1 9-6 14-14 13z' fill='%23e9dfc7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#2f5d46"/><path d="M9 22c0-8 5-13 14-13-1 9-6 14-14 13z" fill="#e9dfc7"/><path d="M10 21c3-4 6-7 10-9" stroke="#2f5d46" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>
+    <span>agent<em>reins</em></span>
+  </div>
+  <nav class="floors" id="floors" aria-label="Projects"></nav>
+  <div class="topbar-right">
+    <span id="conn" class="conn" role="status">Connecting</span>
+    <span id="clock" class="clock"></span>
+  </div>
+</header>
+
+<main class="page">
+  <section class="stats" id="stats" aria-label="Summary"></section>
+  <section class="approvals" id="approvals" aria-label="Needs your answer" aria-live="polite"></section>
+
+  <div class="layout">
+    <section class="card office-card" aria-label="Office">
+      <div class="card-head">
+        <h2 id="officeTitle">Office</h2>
+        <ul class="legend" aria-label="Status colors">
+          <li><span class="ring running"></span>Working</li>
+          <li><span class="ring waiting"></span>Needs you</li>
+          <li><span class="ring stopped"></span>Stopped</li>
+          <li><span class="ring idle"></span>On a break</li>
+        </ul>
+      </div>
+      <div class="office-wrap" id="officeWrap">
+        <canvas id="office" role="img" aria-label="Office view showing each agent at work"></canvas>
+        <div class="view-tools" role="group" aria-label="Office view">
+          <button class="vbtn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
+          <button class="vbtn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
+          <button class="vbtn wide" id="zoomFit" type="button">Fit</button>
+        </div>
+        <p class="view-hint">Drag to look around · Ctrl + scroll to zoom</p>
+      </div>
+    </section>
+
+    <div class="below">
+      <section class="card" aria-label="Teams">
+        <div class="card-head"><h2>Teams</h2></div>
+        <div id="teams"></div>
+      </section>
+      <section class="card" aria-label="Agent">
+        <div class="card-head"><h2>Agent</h2></div>
+        <div id="file"></div>
+      </section>
+      <section class="card" aria-label="Staff">
+        <div class="card-head"><h2>Staff</h2><button class="btn sm" id="hireBtn" type="button">Hire an agent</button></div>
+        <div id="staff"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="card" aria-label="Activity">
+    <div class="card-head"><h2>Activity</h2></div>
+    <div class="table-wrap">
+      <table class="log">
+        <thead><tr><th>Time</th><th>Agent</th><th>Event</th><th>Detail</th></tr></thead>
+        <tbody id="log"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

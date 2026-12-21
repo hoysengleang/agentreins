@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.db
+*.db-*
+.claude/settings.local.json
+
+# Private planning note, not for the public repo
+docs/Agent mission control research.md
