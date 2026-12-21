@@ -23,7 +23,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 | --- | --- | --- |
 | Local server | `src/server.ts` | `node:http` on `127.0.0.1:7788`, no runtime dependencies. Host-header check (DNS rebinding), JSON-only + Origin check on `POST /api/*`, 5 MB body cap. |
 | Live stream | `GET /stream` | Server-Sent Events to the page. |
-| Telemetry receiver | `POST /v1/logs` | OTLP http/json only; tokens and cost per agent from `claude_code.api_request`. Account details dropped on arrival. |
+| Telemetry receiver | `POST /v1/logs` | OTLP over HTTP, http/json or http/protobuf (own small decoder, no dependency), plain or gzip, 5 MB cap after unzipping. Tokens and cost per agent from `claude_code.api_request`. Account details dropped on arrival. |
 | History | `src/store.ts` | SQLite at `~/.agentreins/agentreins.db`. Events older than 30 days deleted at startup. Stores one-line summaries, never file contents or tool output. |
 
 ### Control
@@ -64,8 +64,8 @@ Deferred on purpose. Do not start these until v0.1 is released or the owner re-s
 
 ## Known gaps (candidates for next week)
 
-- ~~No automated tests.~~ Added 2026-12-21: `npm test` runs 49 tests with `node:test` (via `tsx`) over hooks, `init`/`remove`, `cost on`/`off`, hiring, the store, and the server's security checks, Stop, budgets and approvals. The office page (`ui/`) has no automated tests; it is still checked by hand.
-- Telemetry accepts http/json only; protobuf exports are ignored with a one-time warning.
+- ~~No automated tests.~~ Added 2026-12-21: `npm test` runs the tests with `node:test` (via `tsx`) over hooks, `init`/`remove`, `cost on`/`off`, hiring, the store, and the server's security checks, Stop, budgets and approvals. The office page (`ui/`) has no automated tests; it is still checked by hand.
+- ~~Telemetry accepts http/json only.~~ Added 2026-12-21: http/protobuf and gzip are accepted too. The decoder is tested against a hand-encoded OTLP message, not yet against a live Claude Code protobuf export; `cost on` still sets http/json.
 - Costs are Claude Code's own estimates.
 - Wardrobe choices don't follow the user across browsers.
 - `docs/Agent mission control research.md` still uses the old working name `agentgate`. It is a private planning note and is git-ignored.

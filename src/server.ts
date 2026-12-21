@@ -2,9 +2,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync, readdirSync } from "node:fs";
 import { extname } from "node:path";
 import { randomUUID } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { Store } from "./store.js";
 import { listAgents, hireAgent } from "./agents.js";
 import { costsFromOtlp, normalizeClaude, type AgentEvent } from "./normalize.js";
+import { decodeOtlpLogs } from "./otlp-proto.js";
 
 const MAX_BODY = 5 * 1024 * 1024;
 const STOP_REASON = "Stopped from agentreins";
@@ -65,7 +67,7 @@ export function startServer(opts: ServerOptions) {
   const clients = new Set<ServerResponse>();
   const ui = loadUi();
   const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`, `[::1]:${opts.port}`]);
-  let warnedProtobuf = false;
+  let warnedFormat = false;
   const pending = new Map<string, Pending>();
 
   function publicPending(p: Pending) {
@@ -200,18 +202,24 @@ export function startServer(opts: ServerOptions) {
       }
 
       if (req.method === "POST" && url.pathname === "/v1/logs") {
-        if (!String(req.headers["content-type"]).startsWith("application/json")) {
-          if (!warnedProtobuf) console.warn("agentreins: telemetry must use http/json. Run: npx agentreins cost on");
-          warnedProtobuf = true;
+        // OTLP over HTTP: http/json or http/protobuf, either one optionally gzipped. Reply in the same format.
+        const type = String(req.headers["content-type"]);
+        const protobuf = type.startsWith("application/x-protobuf");
+        const reply = () => (protobuf ? res.writeHead(200, { "content-type": "application/x-protobuf" }).end() : sendJson(res, 200, {}));
+        if (!protobuf && !type.startsWith("application/json")) {
+          if (!warnedFormat) console.warn(`agentreins: ignoring telemetry sent as ${type}; use http/json or http/protobuf.`);
+          warnedFormat = true;
           req.resume();
-          return sendJson(res, 200, {});
+          return reply();
         }
         try {
-          handleOtlpLogs(await readJson(req));
+          let body = await readBody(req);
+          if (req.headers["content-encoding"] === "gzip") body = gunzipSync(body, { maxOutputLength: MAX_BODY });
+          handleOtlpLogs(protobuf ? decodeOtlpLogs(body) : JSON.parse(body.toString("utf8") || "{}"));
         } catch (err) {
           console.error("agentreins: bad telemetry:", (err as Error).message);
         }
-        return sendJson(res, 200, {});
+        return reply();
       }
 
       if (req.method === "GET" && ui.has(url.pathname)) {
@@ -329,16 +337,23 @@ export function startServer(opts: ServerOptions) {
   return server;
 }
 
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= MAX_BODY) return void chunks.push(chunk);
+      // Too big: stop keeping it, but drain the rest so the kept-alive connection stays usable.
+      req.off("data", onData).resume();
+      reject(new Error("body too large"));
+    };
+    req.on("data", onData).on("end", () => resolve(Buffer.concat(chunks))).on("error", reject);
+  });
+}
+
 async function readJson(req: IncomingMessage): Promise<any> {
-  let size = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY) throw new Error("body too large");
-    chunks.push(chunk);
-  }
-  const text = Buffer.concat(chunks).toString("utf8");
-  return JSON.parse(text || "{}");
+  return JSON.parse((await readBody(req)).toString("utf8") || "{}");
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {

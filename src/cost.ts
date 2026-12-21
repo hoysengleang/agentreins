@@ -48,7 +48,7 @@ export function costOn(port: number, file = userSettingsPath()): void {
     if (theirs.length || shell.length) {
       throw new Error(
         `you already have telemetry set up (${[...theirs, ...shell].join(", ")}). agentreins won't change it.\n` +
-          `To use both, point a collector at http://127.0.0.1:${port}/v1/logs with the http/json protocol.`,
+          `To use both, point a collector at http://127.0.0.1:${port}/v1/logs over http/json or http/protobuf.`,
       );
     }
   }

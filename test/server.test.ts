@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import { startServer } from "../src/server.js";
-import { quiet } from "./helpers.js";
+import { gzipSync } from "node:zlib";
+import { otlpProto, quiet } from "./helpers.js";
 
 quiet();
 
@@ -92,13 +93,17 @@ test("control calls need JSON and a matching Origin", async () => {
 test("bad hook input never blocks Claude Code", async () => {
   const bad = await call("POST", "/hooks/claude", { body: "{ not json" });
   assert.deepEqual([bad.status, bad.body], [200, ""]);
-  // Over the 5 MB cap: answered early with "no decision". fetch copes with the early answer; a raw socket may see a reset.
-  const huge = await fetch(`http://127.0.0.1:${port}/hooks/claude`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pad: "x".repeat(6 * 1024 * 1024) }),
-  });
+  // Over the 5 MB cap: answered with "no decision", and the kept-alive connection still works for the next hooks.
+  const post = (body: string) =>
+    fetch(`http://127.0.0.1:${port}/hooks/claude`, { method: "POST", headers: { "content-type": "application/json" }, body });
+  const huge = await post(JSON.stringify({ pad: "x".repeat(6 * 1024 * 1024) }));
   assert.deepEqual([huge.status, await huge.text()], [200, ""]);
-  // Server still healthy afterwards.
-  assert.equal((await call("GET", "/api/projects")).status, 200);
+  for (let i = 0; i < 3; i++) {
+    const started = Date.now();
+    const next = await post("{}");
+    assert.deepEqual([next.status, await next.text()], [200, ""]);
+    assert.ok(Date.now() - started < 1000, "follow-up hook stalled");
+  }
 });
 
 test("Stop answers the agent's next tool call, and a new prompt clears it", async () => {
@@ -155,9 +160,43 @@ test("a session that spends its budget is stopped until the budget is raised", a
   assert.equal((await hook("b1", "PreToolUse", { tool_name: "Bash" })).body, "");
 });
 
-test("telemetry in protobuf or for unknown sessions is ignored", async () => {
-  const proto = await call("POST", "/v1/logs", { body: "binary", headers: { "content-type": "application/x-protobuf" } });
+const sessionCost = async (id: string) =>
+  (await call("GET", "/api/project?name=shop")).json().sessions.find((s: any) => s.session_id === id).cost_usd;
+
+test("telemetry arrives as JSON or protobuf, plain or gzipped", async () => {
+  await hook("t1", "UserPromptSubmit", { prompt: "go" });
+  const record = { "event.name": "api_request", "session.id": "t1", cost_usd: 0.25, input_tokens: 10 };
+  const post = (body: Buffer, type: string, gzip = false) =>
+    fetch(`http://127.0.0.1:${port}/v1/logs`, {
+      method: "POST",
+      headers: { "content-type": type, ...(gzip ? { "content-encoding": "gzip" } : {}) },
+      body: gzip ? gzipSync(body) : body,
+    });
+  const postRaw = (body: Buffer, headers: Record<string, string>) =>
+    fetch(`http://127.0.0.1:${port}/v1/logs`, { method: "POST", headers, body });
+
+  const proto = await post(otlpProto([record]), "application/x-protobuf");
   assert.equal(proto.status, 200);
+  assert.equal(proto.headers.get("content-type"), "application/x-protobuf");
+  assert.equal((await proto.arrayBuffer()).byteLength, 0);
+  assert.equal(await sessionCost("t1"), 0.25);
+
+  await post(otlpProto([record]), "application/x-protobuf", true);
+  await post(Buffer.from(JSON.stringify(otlpCost("t1", 0.25))), "application/json", true);
+  assert.equal(await sessionCost("t1"), 0.75);
+
+  // Broken or unknown bodies are dropped without an error status (the exporter would only retry them).
+  assert.equal((await post(Buffer.from("0a05", "hex"), "application/x-protobuf")).status, 200);
+  assert.equal((await postRaw(Buffer.from("not gzip"), { "content-type": "application/x-protobuf", "content-encoding": "gzip" })).status, 200);
+  // A gzip bomb is cut off at the same 5 MB cap as a plain body.
+  const bomb = gzipSync(Buffer.alloc(20 * 1024 * 1024, 0x20));
+  assert.ok(bomb.length < 100_000);
+  assert.equal((await postRaw(bomb, { "content-type": "application/json", "content-encoding": "gzip" })).status, 200);
+  assert.equal((await post(Buffer.from("hello"), "text/plain")).status, 200);
+  assert.equal(await sessionCost("t1"), 0.75);
+});
+
+test("telemetry for sessions agentreins hasn't seen is ignored", async () => {
   await call("POST", "/v1/logs", { body: otlpCost("never-seen", 5) });
   const projects = (await call("GET", "/api/projects")).json();
   assert.ok(projects.every((p: any) => p.cost_usd < 5));
