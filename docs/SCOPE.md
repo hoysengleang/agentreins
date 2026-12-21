@@ -6,7 +6,7 @@ Nothing is public yet. `package.json` keeps `"private": true`, the git history i
 
 ## In scope (built in v0.1)
 
-Everything below is in the code today and builds (`npm run typecheck`, `npm run build` and `npm test` pass on Node 26.13.1).
+Everything below is in the code today and builds (`npm run typecheck`, `npm run build` and `npm test` pass on Node 22.22.1, 22.23.2 and 26.13.1). On older Node the CLI prints the version it needs.
 
 ### Connect to Claude Code
 
@@ -65,7 +65,7 @@ Deferred on purpose. Do not start these until v0.1 is released or the owner re-s
 ## Known gaps (candidates for next week)
 
 - ~~No automated tests.~~ Added 2026-12-21: `npm test` runs the tests with `node:test` (via `tsx`) over hooks, `init`/`remove`, `cost on`/`off`, hiring, the store, and the server's security checks, Stop, budgets and approvals. The office page (`ui/`) has no automated tests; it is still checked by hand.
-- ~~Telemetry accepts http/json only.~~ Added 2026-12-21: http/protobuf and gzip are accepted too. The decoder is tested against a hand-encoded OTLP message, not yet against a live Claude Code protobuf export; `cost on` still sets http/json.
+- ~~Telemetry accepts http/json only.~~ Added 2026-12-21: http/protobuf and gzip are accepted too. The decoder is tested against a hand-encoded OTLP message and was checked against a live Claude Code 2.1.353 protobuf export on 2026-12-21; `cost on` still sets http/json.
 - Costs are Claude Code's own estimates.
 - Wardrobe choices don't follow the user across browsers.
 - `docs/Agent mission control research.md` still uses the old working name `agentgate`. It is a private planning note and is git-ignored.
@@ -75,8 +75,10 @@ Deferred on purpose. Do not start these until v0.1 is released or the owner re-s
 Each step needs the owner's explicit OK, in this order:
 
 1. ~~Decide whether `docs/Agent mission control research.md` ships in the public repo.~~ Done 2026-12-21: it stays out (listed in `.gitignore`).
-2. ~~First git commit on a branch.~~ Done 2026-12-21: local only, no remote.
+2. ~~First git commit on a branch.~~ Done 2026-12-21: local only, no remote. Branch is `main`.
 3. Create the public GitHub repo (`hoysengleang/agentreins`) and push.
 4. Remove `"private": true` from `package.json`, `npm login`, `npm publish`.
 
-Before step 4, re-run `npm run typecheck && npm test && npm run build` and a manual end-to-end check (start, `init` in a test project, a sub-agent task, Stop, an approval, `cost on`).
+Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).
+
+Last end-to-end check: 2026-12-21, Claude Code 2.1.353 on Linux, Node 26.13.1, model Haiku, a throwaway database. All passed: hooks for the lead and two parallel Explore sub-agents; cost per agent from telemetry (http/json and http/protobuf); Stop mid-task (steps after the stop never ran); Approve (command ran) and Deny with a reason (Claude quoted it back); a budget stop; `cost off`/`cost on` left `~/.claude/settings.json` byte-for-byte as before.

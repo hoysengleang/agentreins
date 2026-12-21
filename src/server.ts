@@ -11,6 +11,9 @@ import { decodeOtlpLogs } from "./otlp-proto.js";
 const MAX_BODY = 5 * 1024 * 1024;
 const STOP_REASON = "Stopped from agentreins";
 
+/** Dollars with enough decimals that small amounts don't show as $0.00 (same rule as the page). */
+const usd = (n: number) => "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4);
+
 export type ServerOptions = {
   port: number; host: string; dbPath: string; defaultBudget: number | null;
   /** Seconds a permission request waits for an answer in the office before Claude Code asks in the terminal. 0 = never wait. */
@@ -129,7 +132,7 @@ export function startServer(opts: ServerOptions) {
     const stoppable = ["tool_call", "tool_result", "tool_error", "agent_start", "permission"].includes(ev.type);
     if (stoppable) {
       const budget = store.overBudget(ev.session_id);
-      const reason = budget != null ? `agentreins: session budget of $${budget.toFixed(2)} reached` : STOP_REASON;
+      const reason = budget != null ? `agentreins: session budget of ${usd(budget)} reached` : STOP_REASON;
       if (budget != null || store.stopPending(ev.session_id, ev.agent_id)) {
         ev.decision = "stop";
         ev.reason = reason;
@@ -173,7 +176,7 @@ export function startServer(opts: ServerOptions) {
         store.requestStop(session_id);
         const ev: AgentEvent = {
           v: 0, ts: Date.now() / 1000, source: "agentreins", project: s.project, session_id, agent_id: "main",
-          type: "budget", decision: "stop", reason: `Budget of $${s.budget_usd.toFixed(2)} reached ($${s.cost_usd.toFixed(4)} spent)`,
+          type: "budget", decision: "stop", reason: `Budget of ${usd(s.budget_usd)} reached (${usd(s.cost_usd)} spent)`,
         };
         ev.id = store.record(ev, null);
         broadcast({ kind: "event", event: ev });

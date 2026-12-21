@@ -97,7 +97,7 @@ If you change the port, run `init` and `cost on` with the same `--port`. Run `in
 
 ## Limits
 
-- Claude Code only, for now. Tested with Claude Code 2.1.346 on Linux, with Node.js 22 and 26. macOS and Windows haven't been tried yet.
+- Claude Code only, for now. Tested with Claude Code 2.1.353 on Linux, with Node.js 22 and 26. macOS and Windows haven't been tried yet.
 - A stop takes effect at the agent's next step, not in the middle of a running command.
 - Sub-agents started by other sub-agents sit with the same team; hooks don't say who started whom.
 - Costs are Claude Code's own estimates.

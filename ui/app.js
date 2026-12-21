@@ -1,4 +1,4 @@
-import { Office, roleName, bubbleText } from "./office.js";
+import { Office, roleName, bubbleText, money } from "./office.js";
 import { View, drawPerson, baseLook, SKINS, HAIRS, SHIRTS, STYLES } from "./scene.js";
 
 const $ = (id) => document.getElementById(id);
@@ -39,7 +39,6 @@ function h(tag, attrs, ...kids) {
 }
 
 const ago = (sec) => sec < 90 ? "just now" : sec < 3600 ? `${Math.round(sec / 60)} min ago` : `${Math.round(sec / 3600)} h ago`;
-const money = (n) => "$" + (n || 0).toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4);
 const tokens = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
 const time = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
 const STATUS = { running: "Working", waiting: "Needs you", idle: "On a break", done: "Done", stopped: "Stopped" };

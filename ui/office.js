@@ -20,6 +20,9 @@ const SEAT_GAP = 0.42; // chair distance in front of a desk
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const ROLE = { "general-purpose": "General", Explore: "Explore", Plan: "Planner", "statusline-setup": "Setup", "claude-code-guide": "Guide" };
+/** Dollars with enough decimals that small amounts don't show as $0.00. */
+export const money = (n) => "$" + (n || 0).toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4);
+
 export function roleName(a) {
   if (a.agent_id === "main") return "Lead";
   return ROLE[a.agent_type] ?? (a.agent_type || "Helper");
@@ -572,9 +575,9 @@ export class Office {
     const ctx = this.ctx, s = p.s;
     const [x, y] = V.P(p.x + 0.2, p.y + 0.2, 0);
     const over = s.budget_usd != null && s.cost_usd >= s.budget_usd;
-    const money = s.cost_usd > 0 || s.budget_usd != null
-      ? ` · $${(s.cost_usd || 0).toFixed(s.cost_usd < 1 ? 3 : 2)}${s.budget_usd != null ? " of $" + s.budget_usd.toFixed(2) : ""}` : "";
-    const text = `Team ${s.session_id.slice(0, 4)}${money}${s.stop_requested ? " · stopping" : ""}`;
+    const spend = s.cost_usd > 0 || s.budget_usd != null
+      ? ` · ${money(s.cost_usd)}${s.budget_usd != null ? " of " + money(s.budget_usd) : ""}` : "";
+    const text = `Team ${s.session_id.slice(0, 4)}${spend}${s.stop_requested ? " · stopping" : ""}`;
     const alert = over || s.stop_requested;
     ctx.font = "600 13px \"Iowan Old Style\", \"Palatino Linotype\", Palatino, P052, Georgia, serif";
     const w = ctx.measureText(text).width + 22;

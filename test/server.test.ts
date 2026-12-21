@@ -151,7 +151,7 @@ test("a session that spends its budget is stopped until the budget is raised", a
   assert.equal((await call("POST", "/v1/logs", { body: otlpCost("b1", 0.06) })).status, 200);
   const stopped = (await hook("b1", "PreToolUse", { tool_name: "Bash" })).json();
   assert.equal(stopped.continue, false);
-  assert.match(stopped.stopReason, /budget of \$0\.05 reached/);
+  assert.match(stopped.stopReason, /budget of \$0\.050 reached/);
 
   const events = (await call("GET", "/api/project?name=shop")).json().events;
   assert.ok(events.some((e: any) => e.session_id === "b1" && e.type === "budget"));
