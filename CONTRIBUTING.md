@@ -66,8 +66,8 @@ These are what keep agentreins safe to install. A PR that breaks one of them wil
 
 1. Branch from `main`.
 2. Keep the change focused: one fix or feature per PR.
-3. Add or update tests in `test/` for anything in `src/`. Tests must not need the network, Claude Code or Codex; use the helpers in `test/helpers.ts` for temp folders.
-4. For UI changes, open `/?demo` in day and night (`&theme=day`, `&theme=night`) and at phone width, and add a screenshot to the PR. The server reads `ui/` once, so restart it after an edit. If you change the rules in `Store.record()`, change `ui/replay.js` too; a test compares them.
+3. Add or update tests for anything in `src/`; `test/` has the same folders. Tests must not need the network, Claude Code or Codex; use the helpers in `test/helpers.ts` for temp folders.
+4. For UI changes, open `/?demo` in day and night (`&theme=day`, `&theme=night`) and at phone width, and add a screenshot to the PR. The server reads `ui/` once, so restart it after an edit. If you change the rules in `Store.record()`, change `ui/timeline/replay.js` too; a test compares them.
 5. Run the same checks CI runs:
 
    ```bash

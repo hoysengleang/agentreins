@@ -3,9 +3,9 @@ import { parseArgs } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { init, remove } from "./init.js";
-import { costOff, costOn } from "./cost.js";
-import { DEFAULT_LOOP } from "./guard.js";
+import { init, remove } from "./setup/init.js";
+import { costOff, costOn } from "./setup/cost.js";
+import { DEFAULT_LOOP } from "./hooks/guard.js";
 import { DEFAULT_PORT, RUN } from "./term.js";
 
 // node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
@@ -106,7 +106,7 @@ try {
     const emitWarning = process.emitWarning;
     process.emitWarning = ((warning: string | Error, ...rest: any[]) =>
       String(warning).startsWith("SQLite is an experimental feature") ? undefined : (emitWarning as any).call(process, warning, ...rest)) as typeof process.emitWarning;
-    const { startServer } = await import("./server.js");
+    const { startServer } = await import("./server/server.js");
     startServer(options);
   } else if (command === "init") {
     init({ dir: arg ?? ".", port, shared: values.shared, codex: values.codex, project: values.project });

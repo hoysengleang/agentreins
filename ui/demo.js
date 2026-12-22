@@ -1,7 +1,7 @@
 // A made-up office that runs only in this page, so you can look around before connecting a project.
 // It answers the same calls as the real server (see request()) and touches nothing on your machine.
-import { emptyState, applyEvent, toDetail } from "./replay.js";
-import { LIMITS, limitShare } from "./labels.js";
+import { emptyState, applyEvent, toDetail } from "./timeline/replay.js";
+import { LIMITS, limitShare } from "./lib/labels.js";
 
 const SHOP = "demo-shop", API = "demo-api";
 const CHECKOUT = "7f3a91c2-demo", SPEED = "b0b52e10-demo", COUPONS = "c4de77aa-demo", UPGRADE = "d1ce0042-demo";

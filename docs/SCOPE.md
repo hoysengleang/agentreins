@@ -12,17 +12,17 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| `init` / `remove` hooks | `src/init.ts` | Writes quiet `curl` hooks to `.claude/settings.local.json` (`settings.json` with `--shared`, `.codex/hooks.json` with `--codex`). Leaves other hooks alone, updates its own in place on re-run (older HTTP hooks too), removes only its own. |
+| `init` / `remove` hooks | `src/setup/init.ts` | Writes quiet `curl` hooks to `.claude/settings.local.json` (`settings.json` with `--shared`, `.codex/hooks.json` with `--codex`). Leaves other hooks alone, updates its own in place on re-run (older HTTP hooks too), removes only its own. |
 | Claude Code plugin | `plugin/`, `.claude-plugin/` | The same hooks for every project, port 7788. Fine together with `init`: the same event counts once. |
-| Hook events | `src/normalize.ts` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd`. Codex: the same without `PostToolUseFailure`. |
+| Hook events | `src/events/normalize.ts` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd`. Codex: the same without `PostToolUseFailure`. |
 | Fail open | hooks | If agentreins is down, the agent carries on and nothing is shown. 10 s hook timeout, 120 s where the user may be asked (`PreToolUse`, `PermissionRequest`), 3 s for `SessionEnd`. |
-| `cost on` / `cost off` | `src/cost.ts` | Six OTel keys in `~/.claude/settings.json`. Refuses if the user already has their own telemetry. `cost off` removes only what it added. |
+| `cost on` / `cost off` | `src/setup/cost.ts` | Six OTel keys in `~/.claude/settings.json`. Refuses if the user already has their own telemetry. `cost off` removes only what it added. |
 
 ### Server and storage
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| Local server | `src/server.ts` | `node:http` on `127.0.0.1:7788`, no runtime dependencies. Host-header check (DNS rebinding), JSON-only + Origin check on `POST /api/*`, 5 MB body cap. |
+| Local server | `src/server/server.ts` | `node:http` on `127.0.0.1:7788`, no runtime dependencies. Host-header check (DNS rebinding), JSON-only + Origin check on `POST /api/*`, 5 MB body cap. |
 | Live stream | `GET /stream` | Server-Sent Events to the page. |
 | Open requests | `GET /api/approvals` | Every request waiting for an answer, on all floors. |
 | Telemetry receiver | `POST /v1/logs` | OTLP over HTTP, http/json or http/protobuf (own small decoder, no dependency), plain or gzip, 5 MB cap after unzipping. Tokens and cost per agent from `claude_code.api_request`. Account details dropped on arrival. |
@@ -42,16 +42,16 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 ### Office page (`ui/`, no build step)
 
 - One screen: teams and staff on the left, office in the middle, requests and the selected agent on the right, timeline below. Stacks on small screens.
-- Isometric 3D office on canvas (`scene.js`, `office.js`): one floor per project, lead at the big desk, sub-agents walk in and take desks, go to the lead's desk when they need permission, sit on the lounge sofa when idle. A cord on the floor joins each sub-agent to its lead. Each rug carries the team's task and spend.
+- Isometric 3D office on canvas (`ui/office/`): one floor per project, lead at the big desk, sub-agents walk in and take desks, go to the lead's desk when they need permission, sit on the lounge sofa when idle. A cord on the floor joins each sub-agent to its lead. Each rug carries the team's task and spend.
 - Day and night (follows the system, or the button). At night only desks in use are lit.
 - State rings: running, needs you (amber), stopped (red), idle. Monitors show what the agent is doing.
-- Requests from every floor in one list, with plain warnings for risky commands (`cautions.js`, pattern checks only). Buttons wait half a second after a card appears or moves, so a click can't land on the wrong request.
+- Requests from every floor in one list, with plain warnings for risky commands (`ui/lib/cautions.js`, pattern checks only). Buttons wait half a second after a card appears or moves, so a click can't land on the wrong request.
 - Agent card: current action, tool calls, tokens, cost, model, limits, recent steps, Stop. A ring on the floor and the cord to the lead show how close an agent is to its limit.
-- Timeline with a lane per agent, and replay of the latest 1,000 or so events (`timeline.js`, `replay.js`).
+- Timeline with a lane per agent, and replay of the latest 1,000 or so events (`ui/timeline/`).
 - Log with a filter.
 - Alerts in the tab title, tab icon and project tab; desktop alerts are opt-in.
 - Wardrobe per role and theme (saved in the browser's `localStorage`).
-- Demo office at `/?demo` with made-up agents; it never talks to the server's API (`demo.js`).
+- Demo office at `/?demo` with made-up agents; it never talks to the server's API (`ui/demo.js`).
 - Visual direction: natural/classic (paper, ink, bottle green, eucalyptus, oak, amber, serif headings). Not pixel art, not generic SaaS.
 
 ### CLI

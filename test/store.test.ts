@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Store } from "../src/store.js";
-import type { AgentEvent, EventType } from "../src/normalize.js";
+import type { AgentEvent, EventType } from "../src/events/normalize.js";
 import { tempDir } from "./helpers.js";
 
 let ts = 1_000;
