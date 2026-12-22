@@ -31,3 +31,29 @@ jobs:
         run: node dist/cli.js --version
       - name: Package contents
         run: npm pack --dry-run
+
+  other-systems:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: A real hook reaches a real office
+        shell: bash
+        run: |
+          node dist/cli.js --port 7790 --db "$RUNNER_TEMP/office.db" & office=$!
+          sleep 3
+          mkdir -p "$RUNNER_TEMP/shop" && node dist/cli.js init "$RUNNER_TEMP/shop" --port 7790
+          node -e 'const { hooks } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(hooks.PreToolUse[0].hooks[0].command)' "$RUNNER_TEMP/shop/.claude/settings.local.json" > hook.sh
+          echo '{"session_id":"s1","cwd":"/tmp/shop","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' | bash hook.sh
+          curl -sf "http://127.0.0.1:7790/api/project?name=shop" | grep '"session_id":"s1"' > /dev/null && echo "The office saw it"
+          kill $office
