@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { init, remove } from "./init.js";
 import { costOff, costOn } from "./cost.js";
 import { DEFAULT_LOOP } from "./guard.js";
-import { DEFAULT_PORT } from "./term.js";
+import { DEFAULT_PORT, RUN } from "./term.js";
 
 // node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -18,10 +18,10 @@ if (major < 22 || (major === 22 && minor < 13)) {
 const HELP = `agentreins: see every sub-agent, and stop the one that's running away.
 
 Usage:
-  npx agentreins [start]          Open the office: a page on this computer
-  npx agentreins init [dir]       Connect a project (hooks in .claude/settings.local.json)
-  npx agentreins remove [dir]     Disconnect it again
-  npx agentreins cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
+  ${RUN} [start]          Open the office: a page on this computer
+  ${RUN} init [dir]       Connect a project (hooks in .claude/settings.local.json)
+  ${RUN} remove [dir]     Disconnect it again
+  ${RUN} cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
 
 Brakes (start). You can change the first four per project, team or agent in the office:
   --budget <usd>         Stop a team when it has spent this much
@@ -64,7 +64,7 @@ function readArgs() {
       },
     });
   } catch (err) {
-    console.error(`agentreins: ${(err as Error).message.split(". ")[0]}\nSee every option with: npx agentreins --help`);
+    console.error(`agentreins: ${(err as Error).message.split(". ")[0]}\nSee every option with: ${RUN} --help`);
     process.exit(1);
   }
 }

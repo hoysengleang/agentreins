@@ -51,9 +51,9 @@ That's the server alone. Starting `curl` adds about 5 ms to each hook.
 ## Repeat it
 
 ```bash
-npx agentreins --port 7799 --db :memory: --loop 0     # or without --loop 0
-npx agentreins init /tmp/stuck --port 7799            # a folder with the check.sh above
-npx agentreins cost on --port 7799                    # for the dollars; undo with: cost off
+npx agentreins-office --port 7799 --db :memory: --loop 0     # or without --loop 0
+npx agentreins-office init /tmp/stuck --port 7799            # a folder with the check.sh above
+npx agentreins-office cost on --port 7799                    # for the dollars; undo with: cost off
 cd /tmp/stuck && claude
 ```
 

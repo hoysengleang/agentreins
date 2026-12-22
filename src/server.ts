@@ -12,7 +12,7 @@ import type { AgentTool } from "./normalize.js";
 import { decodeOtlpLogs } from "./otlp-proto.js";
 import { Pages } from "./pages.js";
 import { Store } from "./store.js";
-import { bold, cmd, dim, green, portFlag, rows } from "./term.js";
+import { bold, cmd, dim, green, portFlag, rows, RUN } from "./term.js";
 
 export type ServerOptions = {
   port: number; host: string; dbPath: string; defaultBudget: number | null;
@@ -210,7 +210,7 @@ export function startServer(opts: ServerOptions) {
     const limits = describeLimits(agentLimits);
     if (limits) info.push(["Limits", `${limits} for each sub-agent`]);
     if (store.projects().length === 0) { // only until the first project is connected
-      info.push(["Connect", `${cmd(`npx agentreins init${portFlag(opts.port)}`)}  in your project folder`]);
+      info.push(["Connect", `${cmd(`${RUN} init${portFlag(opts.port)}`)}  in your project folder`]);
       info.push(["Demo", cmd(`${url}/?demo`)]);
     }
     console.log(`\n  ${green("agentreins")}  ${bold("The office is open")}\n`);

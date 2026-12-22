@@ -11,7 +11,7 @@ Runs on your computer only · no account, no cloud, no runtime dependencies
 ## Try it
 
 ```bash
-npx agentreins
+npx agentreins-office
 ```
 
 Then open <http://127.0.0.1:7788/?demo> for a demo office with made-up agents. Needs Node.js 22.13 or later.
@@ -27,22 +27,22 @@ Then open <http://127.0.0.1:7788/?demo> for a demo office with made-up agents. N
 **Claude Code, one project:**
 
 ```bash
-npx agentreins init ~/my-project
+npx agentreins-office init ~/my-project
 ```
 
 **Codex, one project:** then run `/hooks` in Codex and trust the new hooks.
 
 ```bash
-npx agentreins init ~/my-project --codex
+npx agentreins-office init ~/my-project --codex
 ```
 
 **Tokens, dollars and budgets** (Claude Code, optional):
 
 ```bash
-npx agentreins cost on
+npx agentreins-office cost on
 ```
 
-Keep `npx agentreins` running and work as usual. If the office is closed, your agents carry on as normal.
+Keep `npx agentreins-office` running and work as usual. If the office is closed, your agents carry on as normal.
 
 ## The brakes
 
@@ -86,10 +86,10 @@ Keys: `n` next question · `Space` play or pause a replay · `Esc` back to live 
 ## Commands
 
 ```
-npx agentreins [start]          Open the office
-npx agentreins init [dir]       Connect a project
-npx agentreins remove [dir]     Disconnect it
-npx agentreins cost on|off      Token and cost tracking (~/.claude/settings.json)
+npx agentreins-office [start]          Open the office
+npx agentreins-office init [dir]       Connect a project
+npx agentreins-office remove [dir]     Disconnect it
+npx agentreins-office cost on|off      Token and cost tracking (~/.claude/settings.json)
 
 --budget <usd>         Budget for each team
 --agent-budget <usd>   Limit for each sub-agent: dollars,
@@ -104,7 +104,7 @@ npx agentreins cost on|off      Token and cost tracking (~/.claude/settings.json
 --project <name>       init: name shown in the office
 ```
 
-Another port? Use the same `--port` for `init` and `cost on`. The plugin always uses 7788. After an upgrade, run `init` again.
+Installed it with `npm install -g agentreins-office`? Then the command is just `agentreins`. Another port? Use the same `--port` for `init` and `cost on`. The plugin always uses 7788. After an upgrade, run `init` again.
 
 ## Claude Code and Codex
 

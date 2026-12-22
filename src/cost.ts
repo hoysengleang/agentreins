@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { bold, dim, rows } from "./term.js";
+import { bold, dim, rows, RUN } from "./term.js";
 
 /**
  * Claude Code ignores telemetry variables in a project's .claude/settings*.json, so cost tracking
@@ -62,7 +62,7 @@ export function costOn(port: number, file = userSettingsPath()): void {
   rows(Object.entries(wanted));
   console.log(`\n  Numbers go to agentreins on this computer only. It keeps model, tokens and cost per agent,`);
   console.log(`  and ignores sessions from projects without 'init'.`);
-  console.log(`\n  ${dim("Undo: npx agentreins cost off")}\n`);
+  console.log(`\n  ${dim(`Undo: ${RUN} cost off`)}\n`);
 }
 
 export function costOff(file = userSettingsPath()): void {

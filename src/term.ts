@@ -8,6 +8,8 @@ export const dim = (text: string) => util.styleText("dim", text);
 export const green = (text: string) => util.styleText(["bold", "green"], text);
 export const cmd = (text: string) => util.styleText("cyan", text);
 
+/** How people start agentreins. npm refused the name "agentreins", so the package has a longer one than the command. */
+export const RUN = "npx agentreins-office";
 export const DEFAULT_PORT = 7788;
 /** The flag a command needs so it talks to the same office, if any. */
 export const portFlag = (port: number) => (port === DEFAULT_PORT ? "" : ` --port ${port}`);

@@ -18,8 +18,8 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. npx agentreins
-        2. npx agentreins init in a project
+        1. npx agentreins-office
+        2. npx agentreins-office init in a project
         3. Asked Claude to ...
         4. ...
     validations:
@@ -28,7 +28,7 @@ body:
     id: agentreins
     attributes:
       label: agentreins version
-      description: "`npx agentreins --version`"
+      description: "`npx agentreins-office --version`"
     validations:
       required: true
   - type: input

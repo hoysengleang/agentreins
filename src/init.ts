@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { CLAUDE_HOOK_EVENTS, CODEX_HOOK_EVENTS } from "./normalize.js";
-import { bold, cmd, dim, portFlag, rows } from "./term.js";
+import { bold, cmd, dim, portFlag, rows, RUN } from "./term.js";
 
 export type InitOptions = {
   dir: string; port: number; project?: string;
@@ -82,12 +82,12 @@ export function init(opts: InitOptions): void {
   ]);
   console.log(`\n  ${bold("Next")}\n`);
   rows([
-    ["1", `${cmd(`npx agentreins${flag}`)}  opens the office; leave it running`],
+    ["1", `${cmd(`${RUN}${flag}`)}  opens the office; leave it running`],
     ["2", `${cmd(tool.command)}  start it again in this project to pick up the hooks`],
-    ["3", opts.codex ? `${cmd("/hooks")}  in Codex: look at the new hooks and trust them, or they won't run` : `${cmd(`npx agentreins cost on${flag}`)}  optional, shows tokens and cost`],
+    ["3", opts.codex ? `${cmd("/hooks")}  in Codex: look at the new hooks and trust them, or they won't run` : `${cmd(`${RUN} cost on${flag}`)}  optional, shows tokens and cost`],
   ]);
   console.log(`\n  ${dim(`If the office is closed, ${tool.name} carries on as normal.`)}`);
-  console.log(`  ${dim(`Undo: npx agentreins remove${opts.codex ? " --codex" : opts.shared ? " --shared" : ""}`)}\n`);
+  console.log(`  ${dim(`Undo: ${RUN} remove${opts.codex ? " --codex" : opts.shared ? " --shared" : ""}`)}\n`);
 }
 
 /** Remove only the hooks agentreins added. */

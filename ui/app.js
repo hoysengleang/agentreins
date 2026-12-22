@@ -177,7 +177,7 @@ function renderWelcome() {
   }
   render(box, h("h1", {}, "Your office is open"),
     h("p", {}, "Connect a project, then use Claude Code there as usual. Its agents will walk in."),
-    h("ol", {}, h("li", {}, "In your project folder", command("npx agentreins init" + PORT)), h("li", {}, "Start Claude Code", command("claude")), h("li", {}, "Optional: show tokens and cost", command("npx agentreins cost on" + PORT))),
+    h("ol", {}, h("li", {}, "In your project folder", command("npx agentreins-office init" + PORT)), h("li", {}, "Start Claude Code", command("claude")), h("li", {}, "Optional: show tokens and cost", command("npx agentreins-office cost on" + PORT))),
     h("p", { class: "welcome-foot" }, h("a", { class: "btn", href: "/?demo" }, "Look around a demo office")));
 }
 
@@ -207,7 +207,7 @@ function renderTeams() {
   const open = sessions.filter((s) => !s.ended).slice(0, 8).sort((a, b) => b.started - a.started), closed = sessions.filter((s) => s.ended);
   render($("teams"), replay ? null : projectLimits(), open.map((s) => teamBlock(s, now)),
     closed.length ? h("details", { class: "closed", "data-key": "closed" }, h("summary", {}, `${closed.length} closed ${closed.length === 1 ? "team" : "teams"}`), closed.slice(0, 8).map((s) => teamBlock(s, now))) : null,
-    !replay && !demo && sessions.some((s) => s.source !== "codex") && !sessions.some((s) => s.cost_usd > 0) ? h("div", { class: "note", "data-key": "cost" }, h("p", {}, "To see tokens, cost and budgets here, run this and restart Claude Code:"), command("npx agentreins cost on" + PORT)) : null);
+    !replay && !demo && sessions.some((s) => s.source !== "codex") && !sessions.some((s) => s.cost_usd > 0) ? h("div", { class: "note", "data-key": "cost" }, h("p", {}, "To see tokens, cost and budgets here, run this and restart Claude Code:"), command("npx agentreins-office cost on" + PORT)) : null);
 }
 
 function teamBlock(s, now) {
@@ -268,7 +268,7 @@ function limitsForm(l, one) {
   return h("form", { class: "limits-form", "data-form": "limits", "data-session": one?.s.session_id, "data-id": one?.a.agent_id },
     LIMITS.map(({ key, label, step, example }) => h("label", {}, label, h("input", { type: "number", name: key, min: "0", step, inputmode: "decimal", value: l[key] ?? "", placeholder: one ? detail.limits[key] || "None" : example }))),
     h("p", { class: "hint" }, one ? "Leave blank to use the project's limit. 0 means no limit." : "Leave blank for no limit. At 80% it's told to wrap up. At the limit it's told to report, then stopped."),
-    free && !demo ? h("p", { class: "hint" }, "Dollars need cost tracking: npx agentreins cost on") : null,
+    free && !demo ? h("p", { class: "hint" }, "Dollars need cost tracking: npx agentreins-office cost on") : null,
     h("div", { class: "row" }, h("button", { class: "btn sm primary", type: "submit" }, "Set"), h("button", { class: "btn sm", type: "button", "data-act": "limitsCancel" }, "Cancel")));
 }
 
