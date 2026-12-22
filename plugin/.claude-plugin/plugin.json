@@ -1,6 +1,6 @@
 {
   "name": "agentreins",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Connects every project to the agentreins office on this computer. Open it with: npx agentreins-office",
   "author": { "name": "hoysengleang" },
   "homepage": "https://github.com/hoysengleang/agentreins",

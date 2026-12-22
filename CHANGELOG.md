@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-23)
 
 Found by testing 0.1.1 with real Claude Code teams ([docs/PROOF.md](docs/PROOF.md)):
 
