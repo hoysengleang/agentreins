@@ -116,7 +116,7 @@ Installed it with `npm install -g agentreins-office`? Then the command is just `
 | Stop | Ends the agent's turn | Refuses every further tool call |
 | Approve or deny | Yes | Yes, not tried with a live Codex yet |
 
-Tested with Claude Code 2.1.355 and Codex 0.147.0 on Linux. Not tried on macOS or Windows yet.
+Tested with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also pass on macOS and Windows, but it hasn't been used with a live agent there yet. On Windows, Claude Code needs Git Bash (part of Git for Windows) to run the hooks.
 
 ## What it stores
 
