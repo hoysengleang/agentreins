@@ -2,7 +2,7 @@
 
 Status: **source public on GitHub, not on npm yet.** Scope marked 2026-12-20; widened by the owner on 2026-12-22 with limits per sub-agent, the loop brake, Codex and the plugin.
 
-The source is at https://github.com/hoysengleang/agentreins. `package.json` keeps `"private": true` and there is no npm package yet; publishing waits for the owner's OK (see [Release gate](#release-gate)).
+The source is at https://github.com/hoysengleang/agentreins. There is no npm package yet; `package.json` is unlocked for publishing, and the owner runs `npm publish` (see [Release gate](#release-gate)).
 
 ## In scope (built in v0.1)
 
@@ -87,7 +87,7 @@ Each step needs the owner's explicit OK, in this order:
 1. ~~Decide whether `docs/Agent mission control research.md` ships in the public repo.~~ Done 2026-12-21: it stays out (listed in `.gitignore`).
 2. ~~First git commit on a branch.~~ Done 2026-12-21: local only, no remote. Branch is `main`.
 3. ~~Create the public GitHub repo (`hoysengleang/agentreins`) and push.~~ Done 2026-12-21.
-4. Commit, remove `"private": true` from `package.json`, `npm login`, `npm publish`.
+4. ~~Commit, remove `"private": true` from `package.json`.~~ Done 2026-12-22. Then `npm login`, `npm publish`.
 5. Push `main`, after npm: the README tells people to use `npx agentreins`.
 
 Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, a limit, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).

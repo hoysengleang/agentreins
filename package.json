@@ -34,7 +34,6 @@
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   },
-  "private": true,
   "license": "MIT",
   "bin": {
     "agentreins": "dist/cli.js"
