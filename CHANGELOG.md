@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Found by testing 0.1.1 with real Claude Code teams ([docs/PROOF.md](docs/PROOF.md)):
+
+- **Agents now trust what you type in the office.** Claude Code agents took your answer for an attack and carried on. A new team, and each new sub-agent, is now told what agentreins is, and your words are marked as yours. The lead hears them too.
+- **The loop brake is harder to get around.** `sleep 20 && ./check.sh` or `./check.sh; echo done` now counts as the same call as `./check.sh`. The same command in another folder is still a different call.
+- **The lead knows why a sub-agent was stopped,** instead of reporting an empty answer.
+- Codex gets the loop brake change and the marked answers. The rest is Claude Code only for now.
+
 ## 0.1.1 (2026-12-23)
 
 Nothing changes in how agentreins works. The code is easier to find your way around:

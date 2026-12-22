@@ -33,7 +33,8 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 | Feature | Notes |
 | --- | --- |
 | Limits per sub-agent | Dollars, minutes (time idle doesn't count) and tool calls. Default per office (`--agent-*`), per project and per agent in the page. 80%: told to wrap up. 100%: asked for its report, twice. Then stopped. Never the lead. |
-| Loop brake | The same call with no file edited in between: advice at half of `--loop` (default 8), a question in the office at the limit, refused if nobody answers, stopped after 3 more. |
+| Loop brake | The same call with no file edited in between (a `sleep`, `echo`, `2>&1` or a `cd` to the same folder around it is ignored; `head`, `tail` and other folders are not): advice at half of `--loop` (default 8), a question in the office at the limit, refused if nobody answers, stopped after 3 more. |
+| Talking to agents | A new Claude Code team and each new sub-agent are told what agentreins is. The user's words are marked "Message from the user, typed in agentreins:". The lead hears why a sub-agent was stopped and what the user told it. |
 | Stop one agent or a whole team | Next hook answered with `continue: false` (and a deny on a pending tool call). Codex can't end a turn from a tool hook, so every further call is refused. Next user prompt clears a manual stop. |
 | Budgets | `--budget <usd>` default per team, editable in the page. Hitting it stops the team until the budget is raised. |
 | Approvals in the office | `PermissionRequest` held up to `--approve-wait` (default 90 s, max 110) while the page is open: Approve, Always allow, Deny with reason, Answer in terminal. Pending requests live in memory only. |
@@ -91,6 +92,8 @@ Each step needs the owner's explicit OK, in this order:
 5. ~~Push `main`, after npm: the README tells people to use `npx agentreins-office`.~~ Done 2026-12-22.
 
 Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, a limit, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).
+
+End-to-end check 2026-12-23, Claude Code 2.1.355 on Linux, Haiku and Sonnet, `claude -p`: loop brake, answers from the office, limit, budget, Stop (also background agents), approve, deny, cost, and the office killed mid-run ([PROOF.md](PROOF.md)). Not tried live: these changes in Codex, in an interactive session, on macOS or Windows.
 
 End-to-end check 2026-12-22, Claude Code 2.1.355 on Linux, Node 22.23.2, model Haiku: loop brake, tool call limit and a question answered in the office, all with real sub-agents ([PROOF.md](PROOF.md)); the plugin in an interactive session, with the office open and closed. Codex 0.147.0 with a stand-in model: loop brake, tool call limit and Stop. Plugin and `init` together: each step counted once. Not tried live: approvals in Codex, any agent on macOS or Windows. Firefox 157 and Chrome both show the office and answer a live agent. On macOS and Windows, CI runs all tests and sends one real hook to a running office.
 

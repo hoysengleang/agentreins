@@ -49,7 +49,7 @@ Keep `npx agentreins-office` running and work as usual. If the office is closed,
 | Brake | What happens | Set it |
 | --- | --- | --- |
 | **Limit per sub-agent** | At 80% it's told to wrap up. At 100% it's asked for its report. If it carries on, only that one stops. | `--agent-budget 0.50` `--agent-minutes 10` `--agent-calls 60`, or in the office |
-| **Loop brake** | Same call 4 times with no file edited: advice. 8 times: it raises its hand and you choose. If the office page is closed, the call is refused. | On by default. `--loop <n>`, `0` = off |
+| **Loop brake** | Same call 4 times with no file edited (a `sleep` around it doesn't make it a new one): advice. 8 times: it raises its hand and you choose. If the office page is closed, the call is refused. | On by default. `--loop <n>`, `0` = off |
 | **Team budget** | The whole team stops when its money is spent. | `--budget 5`, or in the office |
 | **Stop** | One agent or a whole team, at its next step. | A button |
 | **Approve or deny** | The full command, plus a warning when it deletes files, installs packages, force-pushes and so on. | A button |
