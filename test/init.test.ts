@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { init, remove } from "../src/init.js";
 import { CLAUDE_HOOK_EVENTS, CODEX_HOOK_EVENTS } from "../src/normalize.js";
@@ -26,7 +26,7 @@ test("init adds one hook per event, with a longer timeout where the user may be 
     assert.equal(s.hooks[event].length, 1);
     const [hook] = s.hooks[event][0].hooks;
     assert.equal(hook.type, "command");
-    assert.ok(hook.command.includes(`"http://127.0.0.1:7788/hooks/claude?project=${encodeURIComponent(dir.split("/").pop()!)}"`));
+    assert.ok(hook.command.includes(`"http://127.0.0.1:7788/hooks/claude?project=${encodeURIComponent(basename(dir))}"`));
     assert.equal(hook.timeout, ["PermissionRequest", "PreToolUse"].includes(event) ? 120 : event === "SessionEnd" ? 3 : 10);
   }
 });
