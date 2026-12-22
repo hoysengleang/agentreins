@@ -1,6 +1,6 @@
 {
   "name": "agentreins-office",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "See every sub-agent. Stop the one that's running away. A live local office for Claude Code and Codex, with limits per sub-agent, a loop brake, approvals and replay.",
   "scripts": {
     "start": "node dist/cli.js",
