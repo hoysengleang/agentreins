@@ -292,7 +292,7 @@ test("with no page open, a loop gets advice, then a no, then a stop", async () =
   for (let i = 0; i < 11; i++) answers.push(await again());
   assert.deepEqual(answers.map((r) => (r.body === "" ? "" : r.json().continue === false ? "stop" : said(r).permissionDecision ?? "advise")),
     ["", "", "", "advise", "", "", "", "deny", "deny", "deny", "stop"]);
-  assert.match(said(answers[3]).additionalContext, /4 times/);
+  assert.match(said(answers[3]).additionalContext, /4th time/);
 });
 
 test("with the page open, a loop raises a hand and waits for the user", async () => {
@@ -312,8 +312,29 @@ test("with the page open, a loop raises a hand and waits for the user", async ()
     held = again();
     q = await waitForApproval("o2");
     await api("/api/decide", { id: q.id, choice: "deny", message: "Start the database first" });
-    assert.match(said(await held).permissionDecisionReason, /8 times.*Start the database first/);
+    assert.match(said(await held).permissionDecisionReason, /^Message from the user, typed in agentreins: "Start the database first"\n\n.*8th time/);
+    const back = (status: string) => hook("o2", "PostToolUse", { tool_name: "Agent", tool_input: { description: "x" }, tool_response: { status, agentId: "a1" } });
+    assert.equal((await back("async_launched")).body, "", "a background agent that has only just started");
+    assert.match(said(await back("completed")).additionalContext, /The user answered this sub-agent.*typed in agentreins: "Start the database first"/, "the lead hears it first-hand");
   } finally { close(); }
+});
+
+test("waiting before the same call doesn't get around the loop brake", async () => {
+  await hook("o4", "UserPromptSubmit", { prompt: "wait for the build" });
+  const answers: Res[] = [];
+  for (let i = 0; i < 8; i++) answers.push(await call1("o4", "a1", i % 2 ? `sleep ${i}; cd /tmp/shop && ./check.sh` : './check.sh; echo "EXIT=$?"'));
+  assert.equal(said(answers[7]).permissionDecision, "deny");
+});
+
+test("a new team and each new sub-agent hear once what agentreins is", async () => {
+  const about = (r: Res) => /installed agentreins.*"Message from the user, typed in agentreins:"/.test(said(r).additionalContext ?? "");
+  const first = await hook("i1", "UserPromptSubmit", { prompt: "go" });
+  assert.equal(said(first).hookEventName, "UserPromptSubmit");
+  assert.ok(about(first));
+  assert.equal((await hook("i1", "UserPromptSubmit", { prompt: "and then" })).body, "", "not on every prompt");
+  const sub = await hook("i1", "SubagentStart", { agent_id: "a1", agent_type: "Explore" });
+  assert.equal(said(sub).hookEventName, "SubagentStart");
+  assert.ok(about(sub));
 });
 
 test("Stop ends an agent that is waiting on a loop question", async () => {
@@ -338,14 +359,35 @@ test("a background agent reporting back doesn't lift the user's stop", async () 
   assert.deepEqual([e.type, e.summary], ["other", "A background agent reported back"]);
 });
 
+test("the lead hears why a stopped sub-agent came back with nothing, once", async () => {
+  const back = (session_id: string, agentId: string) => hook(session_id, "PostToolUse", { tool_name: "Agent", tool_input: { description: "x" }, tool_response: { status: "completed", agentId, content: [] } });
+  await hook("w1", "UserPromptSubmit", { prompt: "go" });
+  for (const agent_id of ["a1", "a2", "a3"]) await hook("w1", "SubagentStart", { agent_id, agent_type: "Explore" });
+  for (const agent_id of ["a1", "a3"]) {
+    await api("/api/stop", { session_id: "w1", agent_id });
+    await call1("w1", agent_id, "ls");
+  }
+  assert.equal((await back("w1", "a2")).body, "", "a2 wasn't stopped");
+  const told = said(await back("w1", "a1"));
+  assert.equal(told.hookEventName, "PostToolUse");
+  assert.match(told.additionalContext, /The user stopped this sub-agent/);
+  const later = said(await hook("w1", "UserPromptSubmit", { prompt: "<task-notification>\n<task-id>a3</task-id>\n<status>completed</status>" }));
+  assert.equal(later.hookEventName, "UserPromptSubmit", "a background agent reports back this way");
+  assert.match(later.additionalContext, /The user stopped this sub-agent/);
+  assert.equal((await hook("w1", "UserPromptSubmit", { prompt: "<task-notification><task-id>a3</task-id>" })).body, "");
+
+  for (let i = 0; i < 11; i++) await call1("w1", "a2", "npm test");
+  assert.match(said(await back("w1", "a2")).additionalContext, /agentreins stopped this sub-agent.*Kept repeating the same call/);
+});
+
 // ---------- Codex ----------
 
 const codex = (session_id: string, hook_event_name: string, extra: object = {}) =>
   call("POST", "/hooks/codex?project=shop", { body: { session_id, hook_event_name, cwd: "/tmp/shop", ...extra } });
 
 test("Codex gets only the reply fields it accepts, and a stop stays on until the next prompt", async () => {
-  await codex("c1", "UserPromptSubmit", { prompt: "go" });
-  await codex("c1", "SubagentStart", { agent_id: "x1", agent_type: "default" });
+  assert.equal((await codex("c1", "UserPromptSubmit", { prompt: "go" })).body, "");
+  assert.equal((await codex("c1", "SubagentStart", { agent_id: "x1", agent_type: "default" })).body, "");
   await api("/api/stop", { session_id: "c1", agent_id: "x1" });
   const step = (n: number) => codex("c1", "PreToolUse", { agent_id: "x1", tool_name: "Bash", tool_input: { command: `ls ${n}` } });
   for (const n of [1, 2]) {
@@ -423,7 +465,7 @@ test("deny sends the user's reason; 'terminal' hands the question back", async (
     let answer = hook("p3", "PermissionRequest", { tool_name: "Bash", tool_input: { command: "rm -rf /" } });
     let p = await waitForApproval("p3");
     await api("/api/decide", { id: p.id, choice: "deny", message: "  not that folder  " });
-    assert.deepEqual((await answer).json().hookSpecificOutput.decision, { behavior: "deny", message: "not that folder" });
+    assert.deepEqual((await answer).json().hookSpecificOutput.decision, { behavior: "deny", message: 'Message from the user, typed in agentreins: "not that folder"' });
 
     answer = hook("p3", "PermissionRequest", { tool_name: "Bash", tool_input: { command: "ls" } });
     p = await waitForApproval("p3");

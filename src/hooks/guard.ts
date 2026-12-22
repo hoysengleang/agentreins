@@ -1,6 +1,7 @@
 // The brakes: limits for each sub-agent, and noticing one that goes in circles.
 // Pure rules only. hooks.ts applies them, src/store.ts keeps the numbers.
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
 /** Null means "not set here", 0 means "no limit". */
 export type Limits = { usd: number | null; minutes: number | null; calls: number | null };
@@ -80,20 +81,45 @@ const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\
 const WINDOW = 3;
 const MAX_AGENTS = 1000;
 
+const NEXT = String.raw`\s*(?:&&|\|\||;|\n)\s*`; // what separates one command from the next
+/** A sleep, or an echo that only prints: no redirect, no command inside it. */
+const FILLER = String.raw`(?:sleep[ \t]+[\d.]+[smh]?|echo(?:[ \t]+(?:"(?:[^"$\x60\\]|\$\?)*"|'[^']*'|[^\s"'$\x60\\;&|<>()]|\$\?)+)*)`;
+const FILLER_FIRST = new RegExp(`^${FILLER}${NEXT}(?=\\S)`);
+const FILLER_LAST = new RegExp(`(?<=\\S)${NEXT}${FILLER}$`);
+const CD_FIRST = new RegExp(String.raw`^cd[ \t]+(?:"([^"$\x60\\]+)"|'([^']+)'|([^\s"'$\x60\\;&|<>()~*?-][^\s"'$\x60\\;&|<>()*?]*))\s*(?:&&|;|\n)\s*(?=\S)`);
+/** Longer commands are compared as they are. */
+const MAX_PEEL = 2000;
+
+/**
+ * What a shell command really does, and where. A sleep, an echo or "2>&1" around the same command doesn't make it a
+ * new one. The folder does: the same tests in another package are another call.
+ */
+export function coreCommand(command: string, cwd = ""): string {
+  let what = command.trim(), dir = cwd && resolve(cwd);
+  if (what.length > MAX_PEEL) return `${dir}\0${what}`;
+  for (let before = ""; before !== what; ) {
+    before = what;
+    what = what.replace(FILLER_FIRST, "").replace(FILLER_LAST, "").replace(/\s*2>&1$/, "").replace(/\s*;$/, "");
+    const cd = CD_FIRST.exec(what);
+    if (cd) { dir = resolve(dir || "/", cd[1] ?? cd[2] ?? cd[3]); what = what.slice(cd[0].length); }
+  }
+  return `${dir}\0${what}`;
+}
+
 /** Counts repeated calls per agent. Kept in memory, as short hashes. */
 export class LoopWatch {
   private recent = new Map<string, string[]>();
   /** `max` is how many times the same call may be made before someone steps in. 0 turns this off. */
   constructor(readonly max: number) {}
 
-  /** How often this agent has now made this exact call since it last changed a file. */
-  count(agent: string, tool: string | undefined, input: unknown): number {
+  /** How often this agent has now made this same call since it last changed a file. `cwd` is the folder it works in. */
+  count(agent: string, tool: string | undefined, input: unknown, cwd?: string): number {
     if (!this.max || !tool || POLLING.test(tool)) return 0;
-    const what = tool === "Bash" && typeof (input as any)?.command === "string" ? (input as any).command : JSON.stringify(input ?? null);
-    const key = createHash("sha1").update(tool + "\0" + what).digest("base64").slice(0, 12);
+    const command = tool === "Bash" && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
+    const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : JSON.stringify(input ?? null))).digest("base64").slice(0, 12);
     const list = this.recent.get(agent) ?? [];
     this.recent.delete(agent); // re-added below, so the map stays ordered by last use
-    const writes = WRITING.test(tool) || (tool === "Bash" && WRITING_COMMAND.test(what));
+    const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command));
     if (writes && !list.includes(key)) list.length = 0; // a new edit is progress
     list.push(key);
     if (list.length > this.max * WINDOW) list.shift();
@@ -120,6 +146,9 @@ export function loopStep(n: number, max: number): "advise" | "ask" | "deny" | "s
   return n === Math.max(2, Math.ceil(max / 2)) ? "advise" : null; // half way there, and at least one repeat
 }
 
+/** Facts, not orders: Claude takes hook text that sounds like a system command for an attack and ignores it. */
 export const loopText = (n: number) =>
-  `You have now made this exact call ${n} times without editing a file in between, so expect the same result again. ` +
-  `Try another approach, or stop and report what is blocking you. If you are waiting for something, wait longer in a single command.`;
+  `This is the same call for the ${nth(n)} time, with no file edited in between, so the result is likely to be the same again. ` +
+  `Waiting first or adding an echo still counts as the same call. What helps now is another approach, or a report of what is blocking you.`;
+
+const nth = (n: number) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");

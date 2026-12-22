@@ -5,7 +5,7 @@ import { STOPPED, type Approvals, type Question } from "./approvals.js";
 import { LoopWatch, limitStep, loopStep, loopText } from "./guard.js";
 import { costsFromOtlp, normalizeHook, type AgentEvent, type AgentTool } from "../events/normalize.js";
 import type { Pages } from "../server/pages.js";
-import { reply, stopStaysOn, type Verdict } from "./replies.js";
+import { INTRO, fromUser, reply, stopStaysOn, type Verdict } from "./replies.js";
 import type { Store } from "../store.js";
 
 /** Dollars with enough decimals that small amounts don't show as $0.00 (same rule as the page). */
@@ -15,10 +15,13 @@ export const usd = (n: number) => "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4
 const STOPPABLE = new Set(["tool_call", "tool_result", "tool_error", "agent_start", "permission"]);
 /** The same event can arrive twice when both the plugin and `init` hooks are on. */
 const SAME_EVENT_MS = 2000;
+/** How many things a lead hears about one sub-agent, latest kept. */
+const MAX_NEWS = 5;
 
 export class Hooks {
   private loops: LoopWatch;
   private lately = new Map<string, number>(); // event -> when it arrived
+  private news = new Map<string, string[]>(); // sub-agent -> what its lead should hear when it reports back
 
   constructor(private store: Store, private pages: Pages, private approvals: Approvals, loop: number) {
     this.loops = new LoopWatch(loop);
@@ -29,6 +32,7 @@ export class Hooks {
     const raw = JSON.parse(body.toString("utf8") || "{}");
     if (this.repeated(raw, body)) return null;
     const ev = normalizeHook(raw, source, project);
+    const isNew = ev.type === "agent_start" || (ev.type === "prompt" && !this.store.session(ev.session_id));
     // An agent may move to another folder; its team stays on the floor it started on.
     ev.project = this.store.session(ev.session_id)?.project ?? ev.project;
     const cwd = typeof raw?.cwd === "string" ? raw.cwd : null;
@@ -42,14 +46,21 @@ export class Hooks {
       this.loops.forget(one ? who : ev.session_id);
     }
     if (ev.type === "agent_stop" || ev.type === "agent_start") this.loops.forget(who);
-    if (ev.type === "session_end") this.loops.forget(ev.session_id);
+    if (ev.type === "agent_start") this.news.delete(who);
+    if (ev.type === "session_end") {
+      this.loops.forget(ev.session_id);
+      for (const k of this.news.keys()) if (k.startsWith(ev.session_id + ":")) this.news.delete(k);
+    }
 
     let verdict = this.stopFor(ev) ?? (ev.type === "tool_call" ? this.limitFor(ev) : null);
     if (ev.type === "tool_call" && verdict?.do !== "stop" && verdict?.do !== "deny") verdict = this.loopFor(ev, raw) ?? verdict;
+    verdict ??= this.newsFor(ev, raw);
+    if (isNew) verdict ??= { do: "advise", text: INTRO };
     this.save(ev, cwd, source);
 
     if (!verdict && ev.type === "permission" && this.approvals.open) verdict = await this.askPermission(ev, raw, res);
     if (!verdict && ev.type === "loop") verdict = await this.askAboutLoop(ev, raw, res);
+    if (verdict?.do === "stop") this.tellLead(ev, whyItEnded(verdict.text));
     return verdict && reply(source, ev.type === "loop" ? "tool_call" : ev.type, verdict);
   }
 
@@ -95,6 +106,30 @@ export class Hooks {
     return { do: "stop", text: ev.reason };
   }
 
+  /** Keep something about a sub-agent for its lead, who only sees the sub-agent's report and can't check what it says. */
+  private tellLead(ev: AgentEvent, text: string): void {
+    if (ev.agent_id === "main") return;
+    const who = ev.session_id + ":" + ev.agent_id;
+    this.news.set(who, [...(this.news.get(who) ?? []), text].slice(-MAX_NEWS));
+  }
+
+  /** The user's words for an agent, which its lead gets to hear too. */
+  private userSaid(ev: AgentEvent, message: string): string {
+    this.tellLead(ev, `The user answered this sub-agent while it worked. ${fromUser(message)}`);
+    return fromUser(message);
+  }
+
+  /** A sub-agent reports back to its lead: add what the lead should know about it. */
+  private newsFor(ev: AgentEvent, raw: any): Verdict | null {
+    if (ev.agent_id !== "main" || !this.news.size) return null;
+    const done = ev.type === "tool_result" && raw?.tool_response?.status !== "async_launched";
+    const id = done ? raw?.tool_response?.agentId : ev.type === "other" ? /<task-id>\s*([^<\s]+)/.exec(raw?.prompt)?.[1] : undefined;
+    const who = `${ev.session_id}:${id}`, news = this.news.get(who);
+    if (!news) return null;
+    this.news.delete(who);
+    return { do: "advise", text: news.join("\n") };
+  }
+
   /** A sub-agent near or past its own limit. */
   private limitFor(ev: AgentEvent): Verdict | null {
     const a = this.store.agent(ev.session_id, ev.agent_id, ev.project, ev.ts);
@@ -109,7 +144,7 @@ export class Hooks {
 
   /** An agent making the same call over and over. The first time it goes too far, the user is asked (null, type "loop"). */
   private loopFor(ev: AgentEvent, raw: any): Verdict | null {
-    const times = this.loops.count(ev.session_id + ":" + ev.agent_id, ev.tool, raw?.tool_input);
+    const times = this.loops.count(ev.session_id + ":" + ev.agent_id, ev.tool, raw?.tool_input, typeof raw?.cwd === "string" ? raw.cwd : undefined);
     const step = loopStep(times, this.loops.max);
     if (!step) return null;
     ev.reason = `Same call ${times} times`;
@@ -133,7 +168,7 @@ export class Hooks {
     const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "permission"), always }, res);
     if (choice === "none") return null;
     if (choice === "stop") return { do: "stop", text: STOPPED };
-    if (choice === "deny") return { do: "deny", text: message ?? "The user denied this in agentreins." };
+    if (choice === "deny") return { do: "deny", text: message ? this.userSaid(ev, message) : "The user denied this in agentreins." };
     return { do: "allow", always: choice === "always" ? always?.update : undefined };
   }
 
@@ -142,9 +177,14 @@ export class Hooks {
     const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "loop"), times }, res);
     if (choice === "stop") { this.store.markStopped(ev.session_id, ev.agent_id); return { do: "stop", text: STOPPED }; }
     if (choice === "allow") { this.loops.forget(ev.session_id + ":" + ev.agent_id); return null; }
-    return { do: "deny", text: message ? `${loopText(times)} The user says: ${message}` : loopText(times) };
+    return { do: "deny", text: message ? `${this.userSaid(ev, message)}\n\n${loopText(times)}` : loopText(times) };
   }
 }
+
+/** Without this, a lead that gets nothing back from a sub-agent takes it for a failure. */
+const whyItEnded = (reason: string) =>
+  reason === STOPPED ? "The user stopped this sub-agent in agentreins, so it ended without a report. That was the user's choice, not a failure."
+    : `agentreins stopped this sub-agent, so it ended without a report. ${reason}.`;
 
 /** What the user is being asked about, in full (not clipped like the stored summary). */
 function detailOf(raw: any): string {

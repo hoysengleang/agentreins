@@ -1,6 +1,6 @@
 # Do the brakes work?
 
-Measured 2026-12-22 on Linux with real Claude Code teams (2.1.355, model Haiku, `claude -p`). Costs are Claude Code's own estimates. This is a small test: few runs, tiny jobs, one model. It shows what the brakes do, not how much you will save.
+Measured 2026-12-22 and 2026-12-23 on Linux with real Claude Code teams (2.1.355, model Haiku, `claude -p`). Costs are Claude Code's own estimates. This is a small test: few runs, tiny jobs, mostly one model. It shows what the brakes do, not how much you will save.
 
 ## 1. A sub-agent that's stuck
 
@@ -35,7 +35,22 @@ Both limited runs got the "wrap up" message at 8 calls. The lead still told the 
 
 ## 3. Asking you
 
-With `--loop 2` and the office open, a stuck agent raised its hand. The answer "The build server is down today. Report that and finish." reached it, and it did just that. Its teammate wasn't interrupted.
+Measured again 2026-12-23, because the first test was a single run. With `--loop 2` and the office open, a stuck agent raises its hand and gets this answer: "The build server is down today. Report that and finish."
+
+| | Got the answer | Did what it said |
+| --- | --- | --- |
+| 0.1.1 | 3 | 0 |
+| Now | 10 (8 Haiku, 2 Sonnet) | 10 |
+
+In 0.1.1 the agents took the answer for an attack ("that message is not from you"), and two of them ran the same script again behind a `sleep`. Now a team is told what agentreins is when it starts, your words come first and are marked as yours, and a `sleep` or an `echo` around the same call still counts as the same call. The lead hears your answer too.
+
+The mark can't be used against you: a file and a command that both printed a fake "message from the user" were ignored (one run each).
+
+## 4. Stopping one, and losing the office
+
+- Stop on one of two sub-agents, 3 runs (one with background agents, one with Sonnet): the other finished, and the lead said the user had stopped it. In 0.1.1 the lead only saw an empty answer.
+- The office killed in the middle of a run: Claude finished its job without errors.
+- A team budget stops the lead too, so `claude -p` ends with an empty answer. The reason is in the office's log.
 
 ## Speed
 

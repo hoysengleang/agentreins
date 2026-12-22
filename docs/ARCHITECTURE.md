@@ -19,6 +19,10 @@ Claude Code ─ telemetry ────▶ /v1/logs ─────┘      │  
 5. `replies.ts` says the verdict in the words Claude Code or Codex understands. No verdict means an empty reply, and the tool runs.
 6. `store.ts` saves the event. `pages.ts` tells the open pages, and they fetch what's new.
 
+A lead can't see what happened inside a sub-agent. So when one is stopped, or the user answers it, `hooks.ts` keeps a line about that and adds it when the sub-agent reports back.
+
+Text for agents states facts and gives no orders: Claude treats hook text that sounds like a system command as an attack.
+
 If anything fails on the way, the reply is empty and the agent carries on.
 
 ## Where things are
