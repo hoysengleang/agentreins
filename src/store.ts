@@ -1,8 +1,8 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentEvent, CostRecord } from "./normalize.js";
-import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./guard.js";
+import type { AgentEvent, CostRecord } from "./events/normalize.js";
+import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./hooks/guard.js";
 
 export type AgentStatus = "running" | "waiting" | "idle" | "done" | "stopped";
 
@@ -28,7 +28,7 @@ export type AgentRow = {
   limit_usd: number | null;
   limit_minutes: number | null;
   limit_calls: number | null;
-  /** How far the limit talk has got: see LimitTalk in guard.ts. */
+  /** How far the limit talk has got: see LimitTalk in hooks/guard.ts. */
   limit_stage: number;
   limit_told: number | null;
   /** The work clock stands still while an agent waits for you or has finished. */
@@ -203,7 +203,7 @@ export class Store {
     return this.sql(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
   }
 
-  /** Save an event and update the session and agent it belongs to. Returns the event id. ui/replay.js mirrors these rules. */
+  /** Save an event and update the session and agent it belongs to. Returns the event id. ui/timeline/replay.js mirrors these rules. */
   record(ev: AgentEvent, cwd: string | null): number {
     return this.together(() => this.write(ev, cwd));
   }

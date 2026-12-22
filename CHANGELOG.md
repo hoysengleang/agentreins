@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 (2026-12-23)
+
+Nothing changes in how agentreins works. The code is easier to find your way around:
+
+- `src/`, `ui/` and `test/` are grouped into folders by job, and each panel on the page has its own file. The map is in `docs/ARCHITECTURE.md`.
+- `npm run build` clears `dist/` first, so old files can't end up in the package.
+- A new test checks that every file the page loads is served.
+
 ## 0.1.0 (2026-12-22)
 
 First release. On npm as `agentreins-office`: `npx agentreins-office`.

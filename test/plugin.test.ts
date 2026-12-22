@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { init } from "../src/init.js";
+import { init } from "../src/setup/init.js";
 import { DEFAULT_PORT } from "../src/term.js";
 import { quiet, tempDir } from "./helpers.js";
 
@@ -18,7 +18,7 @@ test("the plugin sends the same events as init, for whatever project it runs in"
 });
 
 test("every command people are told to run uses the package's name", () => {
-  for (const path of ["README.md", "docs/PROOF.md", "ui/app.js", "src/term.ts", "plugin/.claude-plugin/plugin.json", ".github/ISSUE_TEMPLATE/bug_report.yml"]) {
+  for (const path of ["README.md", "docs/PROOF.md", "ui/panels/welcome.js", "ui/panels/teams.js", "ui/panels/limits.js", "src/term.ts", "plugin/.claude-plugin/plugin.json", ".github/ISSUE_TEMPLATE/bug_report.yml"]) {
     const names = [...readFileSync(new URL("../" + path, import.meta.url), "utf8").matchAll(/npx (agentreins[\w-]*)/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(names)], [json("package.json").name], path);
   }

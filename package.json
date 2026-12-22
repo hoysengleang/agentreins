@@ -1,14 +1,15 @@
 {
   "name": "agentreins-office",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "See every sub-agent. Stop the one that's running away. A live local office for Claude Code and Codex, with limits per sub-agent, a loop brake, approvals and replay.",
   "scripts": {
     "start": "node dist/cli.js",
     "dev": "tsx src/cli.ts",
     "demo": "tsx src/cli.ts --port 7799 --db :memory:",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts",
-    "build": "tsc",
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "clean": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc",
     "check": "npm run typecheck && npm test && npm run build",
     "bench": "npm run build && node --disable-warning=ExperimentalWarning scripts/bench.mjs",
     "prepublishOnly": "npm run check"

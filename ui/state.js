@@ -1,0 +1,40 @@
+// What the page knows, and small ways to look things up in it. No drawing here.
+
+const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem("agentreins." + key)) ?? fallback; } catch { return fallback; } };
+export const save = (key, value) => { try { localStorage.setItem("agentreins." + key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* private mode: keep it for this visit */ } };
+
+/** Panels only read this; page.js and actions.js change it, then draw again. */
+export const state = {
+  projects: [],
+  project: decodeURIComponent(location.hash.slice(1)) || null,
+  detail: null, // this floor as it is now
+  approvals: [], // requests waiting for an answer, on every floor
+  history: [], // this floor's events, oldest first
+  shown: null, // the floor as the page shows it: `detail`, or a moment in the past
+  names: new Map(), // "session:agent" -> first name
+  selected: null, // "session:agent"
+  replay: null, // { at, playing, t0, t1 }
+  speed: 8,
+  range: 900,
+  view: "timeline",
+  budgetFor: null, // the team whose budget is being edited
+  limitsFor: null, // whose limits are being edited: "project", or an agent's key
+  staff: null, // custom sub-agents, for the Staff tab
+  staffFor: undefined, // the project `staff` belongs to
+  hiring: false,
+  hired: null,
+  liveOffset: 0, // server clock minus this computer's
+  wardrobe: load("wardrobe", {}), // looks chosen per role, kept in this browser only
+  notify: load("notify", false) && globalThis.Notification?.permission === "granted",
+};
+
+export const serverNow = () => Date.now() / 1000 + (state.detail ? state.liveOffset : 0);
+
+export function find(d, key) {
+  if (!d || !key) return null;
+  const i = key.indexOf(":"), s = d.sessions.find((x) => x.session_id === key.slice(0, i)), a = s?.agents.find((x) => x.agent_id === key.slice(i + 1));
+  return a ? { s, a, key } : null;
+}
+
+export const keyOf = (s, a) => s.session_id + ":" + a.agent_id;
+export const nameOf = (s, a) => state.names.get(keyOf(s, a)) ?? null;
