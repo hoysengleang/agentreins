@@ -1,11 +1,14 @@
 import { basename } from "node:path";
 
+/** The coding tools agentreins listens to. */
+export type AgentTool = "claude-code" | "codex";
+
 /** Event format v0: one shape for every connector. */
 export type AgentEvent = {
   v: 0;
   id?: number;
   ts: number;
-  source: "claude-code" | "agentreins";
+  source: AgentTool | "agentreins";
   project: string;
   session_id: string;
   agent_id: string;
@@ -14,7 +17,7 @@ export type AgentEvent = {
   hook?: string;
   tool?: string;
   summary?: string;
-  decision?: "allow" | "deny" | "block" | "stop" | null;
+  decision?: "allow" | "advise" | "deny" | "stop" | null;
   reason?: string;
 };
 
@@ -26,6 +29,7 @@ export type EventType =
   | "tool_result"
   | "tool_error"
   | "permission"
+  | "loop" // the same call again and again: held for the user, or refused if decision is "deny"
   | "stop"
   | "session_end"
   | "budget"
@@ -46,38 +50,52 @@ const TYPE_BY_HOOK: Record<string, EventType> = {
 
 /** The Claude Code hook events agentreins listens to. */
 export const CLAUDE_HOOK_EVENTS = Object.keys(TYPE_BY_HOOK);
+/** Codex uses the same names, but has no separate event for a failed tool. */
+export const CODEX_HOOK_EVENTS = CLAUDE_HOOK_EVENTS.filter((e) => e !== "PostToolUseFailure");
 
 const MAX_SUMMARY = 200;
 
-export function normalizeClaude(raw: any, projectOverride?: string): AgentEvent {
+/** Turn a hook's JSON into an event. Claude Code and Codex send the same fields. */
+export function normalizeHook(raw: any, source: AgentTool, projectOverride?: string): AgentEvent {
   const hook = typeof raw?.hook_event_name === "string" ? raw.hook_event_name : undefined;
   return {
     v: 0,
     ts: Date.now() / 1000,
-    source: "claude-code",
+    source,
     project: cleanProject(projectOverride) ?? cleanProject(raw?.cwd ? basename(raw.cwd) : undefined) ?? "unknown",
     session_id: str(raw?.session_id) ?? "unknown",
     agent_id: str(raw?.agent_id) ?? "main",
     agent_type: str(raw?.agent_type),
-    type: (hook && TYPE_BY_HOOK[hook]) || "other",
+    type: (!isReport(raw) && hook && TYPE_BY_HOOK[hook]) || "other",
     hook,
     tool: str(raw?.tool_name),
     summary: relativize(summarize(raw), str(raw?.cwd)),
   };
 }
 
+/** Claude Code also submits a "prompt" when a background agent reports back. That isn't the user speaking. */
+const isReport = (raw: any) => raw?.hook_event_name === "UserPromptSubmit" && /^\s*<task-notification>/.test(raw.prompt);
+
 /** One short line describing what the tool call does, e.g. the Bash command or the file path. */
 export function summarize(raw: any): string | undefined {
+  if (isReport(raw)) return "A background agent reported back";
   if (raw?.hook_event_name === "UserPromptSubmit") return clip(str(raw.prompt));
   if (raw?.hook_event_name === "SessionEnd") return clip(str(raw.reason));
   const input = raw?.tool_input;
   if (!input || typeof input !== "object") return undefined;
+  if (raw.tool_name === "apply_patch") return clip(patchedFiles(str(input.command)));
   for (const key of ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "subagent_type", "path"]) {
     const v = str(input[key]);
     if (v) return clip(v);
   }
   const first = Object.values(input).find((v) => typeof v === "string") as string | undefined;
   return clip(first);
+}
+
+/** The files a Codex patch touches: its text is long, and the names say it better. */
+function patchedFiles(patch: string | undefined): string | undefined {
+  const files = [...(patch ?? "").matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1].trim());
+  return files.length ? files.join(", ") : patch;
 }
 
 /** Show paths inside the project as relative paths, so the interesting part fits on one line. */

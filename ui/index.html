@@ -3,75 +3,87 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>agentreins</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%232f5d46'/%3E%3Cpath d='M9 22c0-8 5-13 14-13-1 9-6 14-14 13z' fill='%23e9dfc7'/%3E%3C/svg%3E">
+<link rel="icon" id="favicon" href="data:,">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar">
+<header class="bar">
   <div class="brand">
-    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#2f5d46"/><path d="M9 22c0-8 5-13 14-13-1 9-6 14-14 13z" fill="#e9dfc7"/><path d="M10 21c3-4 6-7 10-9" stroke="#2f5d46" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>
-    <span>agent<em>reins</em></span>
+    <svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" aria-hidden="true"><circle cx="13" cy="17" r="7.5" stroke="#f0bf62" stroke-width="3.4"/><path d="M20.8 8.5v11.2c0 3.6 1.9 5.3 5.2 4.6" stroke="#dfe9dd" stroke-width="3.4"/></svg>
+    <span>agentreins</span>
   </div>
   <nav class="floors" id="floors" aria-label="Projects"></nav>
-  <div class="topbar-right">
+  <p class="sum" id="sum"></p>
+  <div class="tools">
     <span id="conn" class="conn" role="status">Connecting</span>
-    <span id="clock" class="clock"></span>
+    <button class="tool" id="notifyBtn" type="button" data-act="notify"></button>
+    <button class="tool" id="themeBtn" type="button" data-act="theme"></button>
   </div>
 </header>
 
-<main class="page">
-  <section class="stats" id="stats" aria-label="Summary"></section>
-  <section class="approvals" id="approvals" aria-label="Needs your answer" aria-live="polite"></section>
-
-  <div class="layout">
-    <section class="card office-card" aria-label="Office">
-      <div class="card-head">
-        <h2 id="officeTitle">Office</h2>
-        <ul class="legend" aria-label="Status colors">
-          <li><span class="ring running"></span>Working</li>
-          <li><span class="ring waiting"></span>Needs you</li>
-          <li><span class="ring stopped"></span>Stopped</li>
-          <li><span class="ring idle"></span>On a break</li>
-        </ul>
-      </div>
-      <div class="office-wrap" id="officeWrap">
-        <canvas id="office" role="img" aria-label="Office view showing each agent at work"></canvas>
-        <div class="view-tools" role="group" aria-label="Office view">
-          <button class="vbtn" id="zoomIn" type="button" aria-label="Zoom in">+</button>
-          <button class="vbtn" id="zoomOut" type="button" aria-label="Zoom out">−</button>
-          <button class="vbtn wide" id="zoomFit" type="button">Fit</button>
-        </div>
-        <p class="view-hint">Drag to look around · Ctrl + scroll to zoom</p>
-      </div>
-    </section>
-
-    <div class="below">
-      <section class="card" aria-label="Teams">
-        <div class="card-head"><h2>Teams</h2></div>
-        <div id="teams"></div>
-      </section>
-      <section class="card" aria-label="Agent">
-        <div class="card-head"><h2>Agent</h2></div>
-        <div id="file"></div>
-      </section>
-      <section class="card" aria-label="Staff">
-        <div class="card-head"><h2>Staff</h2><button class="btn sm" id="hireBtn" type="button">Hire an agent</button></div>
-        <div id="staff"></div>
-      </section>
-    </div>
-  </div>
-
-  <section class="card" aria-label="Activity">
-    <div class="card-head"><h2>Activity</h2></div>
-    <div class="table-wrap">
-      <table class="log">
-        <thead><tr><th>Time</th><th>Agent</th><th>Event</th><th>Detail</th></tr></thead>
-        <tbody id="log"></tbody>
-      </table>
+<main class="desk" id="desk">
+  <section class="stage" id="stage" aria-label="Office">
+    <canvas id="office" role="img" aria-label="Isometric office with each agent at work. The Teams list has the same information as text."></canvas>
+    <div class="banner" id="banner" role="status" hidden></div>
+    <div class="welcome" id="welcome" hidden></div>
+    <div class="view-tools" role="group" aria-label="Office view">
+      <button type="button" data-act="zoomOut" aria-label="Zoom out">−</button>
+      <button type="button" data-act="zoomIn" aria-label="Zoom in">+</button>
+      <button type="button" data-act="zoomFit">Fit</button>
     </div>
   </section>
+
+  <aside class="left" id="left" aria-label="Teams and staff">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tabTeams" type="button" data-act="tab" data-tab="teams" aria-controls="teams" aria-selected="true">Teams</button>
+      <button role="tab" id="tabStaff" type="button" data-act="tab" data-tab="staff" aria-controls="staff" aria-selected="false">Staff</button>
+    </div>
+    <div class="scroll" id="teams" role="tabpanel" aria-labelledby="tabTeams"></div>
+    <div class="scroll" id="staff" role="tabpanel" aria-labelledby="tabStaff" hidden></div>
+  </aside>
+
+  <aside class="right" id="right" aria-label="Requests and details" hidden>
+    <section id="asks" aria-label="Needs your answer" aria-live="polite"></section>
+    <section id="card" aria-label="Selected agent"></section>
+  </aside>
 </main>
+
+<section class="dock" id="dock" aria-label="Timeline">
+  <div class="dock-bar">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tabTimeline" type="button" data-act="view" data-view="timeline" aria-controls="timeline" aria-selected="true">Timeline</button>
+      <button role="tab" id="tabLog" type="button" data-act="view" data-view="log" aria-controls="log" aria-selected="false">Log</button>
+    </div>
+    <div class="transport" id="transport"></div>
+    <ul class="keys" id="keys" aria-label="Colors">
+      <li><i class="k run"></i>Commands</li><li><i class="k read"></i>Reading</li><li><i class="k edit"></i>Editing</li>
+      <li><i class="k other"></i>Other tools</li><li><i class="k think"></i>Thinking</li><li><i class="k wait"></i>Waiting for you</li>
+    </ul>
+    <input type="search" id="logFind" class="find" placeholder="Filter the log" aria-label="Filter the log" hidden>
+    <div class="seg" id="range" role="group" aria-label="Time range"></div>
+    <button class="tool fold" id="foldBtn" type="button" data-act="fold" aria-label="Hide the timeline" aria-expanded="true"></button>
+  </div>
+  <div class="tl" id="timeline" role="tabpanel" aria-labelledby="tabTimeline">
+    <div class="tl-axis"><div class="axis" id="axis"></div><input type="range" id="scrub" step="1" aria-label="Replay position"></div>
+    <div class="tl-scroll">
+      <div class="labels" id="laneLabels"></div>
+      <div class="plot-box" id="plotBox"><canvas id="plot"></canvas><p class="quiet" id="tlEmpty">Nothing in this time range yet.</p></div>
+    </div>
+    <div class="head-box" aria-hidden="true"><div class="head" id="head"></div></div>
+  </div>
+  <div class="log-view" id="log" role="tabpanel" aria-labelledby="tabLog" hidden>
+    <table>
+      <thead><tr><th>Time</th><th>Agent</th><th>Event</th><th>Detail</th></tr></thead>
+      <tbody id="logRows"></tbody>
+    </table>
+  </div>
+</section>
+
+<div class="tip" id="tip" hidden></div>
+<div class="toast" id="toast" role="alert" hidden></div>
 
 <script type="module" src="/app.js"></script>
 </body>

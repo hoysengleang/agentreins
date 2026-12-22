@@ -1,0 +1,19 @@
+// The whole module, not `{ styleText }`: a missing named import would crash old Node versions
+// before cli.ts can tell people which version they need.
+import util from "node:util";
+
+// Colors only show in a real terminal; styleText turns them off for pipes, files and NO_COLOR.
+export const bold = (text: string) => util.styleText("bold", text);
+export const dim = (text: string) => util.styleText("dim", text);
+export const green = (text: string) => util.styleText(["bold", "green"], text);
+export const cmd = (text: string) => util.styleText("cyan", text);
+
+export const DEFAULT_PORT = 7788;
+/** The flag a command needs so it talks to the same office, if any. */
+export const portFlag = (port: number) => (port === DEFAULT_PORT ? "" : ` --port ${port}`);
+
+/** Print label/value pairs in two lined-up columns. */
+export function rows(pairs: [string, string][]): void {
+  const width = Math.max(...pairs.map(([label]) => label.length)) + 3;
+  for (const [label, value] of pairs) console.log(`  ${dim(label.padEnd(width))}${value}`);
+}

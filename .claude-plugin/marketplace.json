@@ -1,0 +1,12 @@
+{
+  "name": "agentreins",
+  "description": "See every sub-agent. Stop the one that's running away.",
+  "owner": { "name": "hoysengleang" },
+  "plugins": [
+    {
+      "name": "agentreins",
+      "source": "./plugin",
+      "description": "Connects every project to the agentreins office on this computer, so there's no need to run init in each one."
+    }
+  ]
+}

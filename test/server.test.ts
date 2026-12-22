@@ -25,7 +25,7 @@ after(() => {
   server.close();
 });
 
-type Res = { status: number; body: string; json: () => any };
+type Res = { status: number; headers: Record<string, unknown>; body: string; json: () => any };
 
 function call(method: string, path: string, opts: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Res> {
   const raw = opts.body === undefined ? undefined : typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
@@ -37,7 +37,7 @@ function call(method: string, path: string, opts: { body?: unknown; headers?: Re
       },
       (res) => {
         let body = "";
-        res.setEncoding("utf8").on("data", (c) => (body += c)).on("end", () => resolve({ status: res.statusCode!, body, json: () => JSON.parse(body) }));
+        res.setEncoding("utf8").on("data", (c) => (body += c)).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body, json: () => JSON.parse(body) }));
       },
     );
     req.on("error", reject);
@@ -88,6 +88,19 @@ test("control calls need JSON and a matching Origin", async () => {
   assert.equal((await call("POST", "/api/stop", { body, headers: { origin: `http://127.0.0.1:${port}` } })).status, 200);
   assert.equal((await api("/api/stop", { session_id: "nope" })).status, 404);
   assert.equal((await api("/api/stop", {})).status, 400);
+});
+
+test("other websites can't send made-up events or show the office in a frame", async () => {
+  const body = { session_id: "fake", hook_event_name: "UserPromptSubmit", prompt: "hi", cwd: "/tmp/fake" };
+  for (const origin of ["https://evil.example", "null"]) {
+    for (const path of ["/hooks/claude", "/hooks/codex", "/v1/logs"]) assert.equal((await call("POST", path, { body, headers: { origin } })).status, 403, path);
+    assert.equal((await call("GET", "/stream", { headers: { origin } })).status, 403);
+  }
+  assert.ok(!(await call("GET", "/api/projects")).body.includes("fake"));
+  const { headers, body: html } = await call("GET", "/");
+  assert.match(String(headers["content-security-policy"]), /frame-ancestors 'none'/);
+  assert.equal(headers["x-frame-options"], "DENY");
+  assert.doesNotMatch(html, /<script>|\son\w+=/, "the page's own rules block inline scripts");
 });
 
 test("bad hook input never blocks Claude Code", async () => {
@@ -202,6 +215,159 @@ test("telemetry for sessions agentreins hasn't seen is ignored", async () => {
   assert.ok(projects.every((p: any) => p.cost_usd < 5));
 });
 
+// ---------- limits for sub-agents ----------
+
+const said = (r: Res) => (r.body ? r.json().hookSpecificOutput ?? {} : {});
+const call1 = (session_id: string, agent_id: string, command: string, extra: object = {}) =>
+  hook(session_id, "PreToolUse", { agent_id, agent_type: "Explore", tool_name: "Bash", tool_input: { command }, ...extra });
+const agentOf = async (session_id: string, agent_id: string) =>
+  (await call("GET", "/api/project?name=shop")).json().sessions.find((s: any) => s.session_id === session_id).agents.find((a: any) => a.agent_id === agent_id);
+
+test("a sub-agent that reaches its limit is told first, then stopped, and nobody else is", async () => {
+  await hook("l1", "UserPromptSubmit", { prompt: "look around" });
+  await hook("l1", "SubagentStart", { agent_id: "a1", agent_type: "Explore" });
+  await hook("l1", "SubagentStart", { agent_id: "a2", agent_type: "Explore" });
+  assert.equal((await api("/api/limits", { session_id: "l1", agent_id: "a1", calls: 5 })).status, 200);
+
+  for (let i = 0; i < 4; i++) assert.equal((await call1("l1", "a1", `ls ${i}`)).body, "");
+  assert.match(said(await call1("l1", "a1", "ls 4")).additionalContext, /80% of the limit.*5 tool calls/);
+  const refused = said(await call1("l1", "a1", "ls 5"));
+  assert.equal(refused.permissionDecision, "deny");
+  assert.match(refused.permissionDecisionReason, /reached the limit.*Write your final report now/);
+  const a = await agentOf("l1", "a1");
+  assert.equal(a.use.calls, 5, "a refused call isn't counted");
+  assert.deepEqual(a.limits, { usd: null, minutes: null, calls: 5 });
+
+  const read = () => new Promise((r) => setTimeout(r, 2100)); // long enough that it must have read the message
+  await read();
+  assert.match(said(await call1("l1", "a1", "ls 6")).permissionDecisionReason, /One more tool call/);
+  await read();
+  const stopped = (await call1("l1", "a1", "ls 7")).json();
+  assert.equal(stopped.continue, false);
+  assert.match(stopped.stopReason, /Reached its limit of 5 tool calls/);
+  assert.equal((await agentOf("l1", "a1")).status, "stopped");
+  assert.equal((await call1("l1", "a2", "ls")).body, "", "its neighbour carries on");
+  assert.equal((await hook("l1", "PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).body, "", "so does the lead");
+});
+
+test("project limits cover every sub-agent but not the lead; an agent's own limit wins", async () => {
+  await hook("l2", "UserPromptSubmit", { prompt: "go" });
+  assert.equal((await api("/api/limits", { project: "shop", calls: 1 })).status, 200);
+  await call1("l2", "a1", "ls 1");
+  assert.equal(said(await call1("l2", "a1", "ls 2")).permissionDecision, "deny");
+  await api("/api/limits", { session_id: "l2", agent_id: "a1", calls: 0 });
+  assert.equal((await call1("l2", "a1", "ls 3")).body, "", "0 lifts the limit for this one");
+  for (let i = 0; i < 3; i++) assert.equal((await hook("l2", "PreToolUse", { tool_name: "Bash", tool_input: { command: `ls ${i}` } })).body, "");
+  assert.deepEqual((await call("GET", "/api/project?name=shop")).json().limits, { usd: null, minutes: null, calls: 1 });
+  await api("/api/limits", { project: "shop" }); // back to the defaults
+  assert.equal((await call("GET", "/api/project?name=shop")).json().limits.calls, null);
+});
+
+test("limits must make sense and have an owner", async () => {
+  for (const bad of [{ calls: -1 }, { usd: "5" }, { minutes: {} }]) assert.equal((await api("/api/limits", { project: "shop", ...bad })).status, 400);
+  assert.equal((await api("/api/limits", { project: "nowhere", calls: 1 })).status, 404);
+  assert.equal((await api("/api/limits", { session_id: "l2", agent_id: "main", calls: 1 })).status, 404, "the lead has the team budget");
+  assert.equal((await api("/api/limits", { calls: 1 })).status, 404);
+});
+
+// ---------- agents that go in circles ----------
+
+test("with no page open, a loop gets advice, then a no, then a stop", async () => {
+  await hook("o1", "UserPromptSubmit", { prompt: "fix the test" });
+  const again = () => call1("o1", "a1", "npm test");
+  const answers: Res[] = [];
+  for (let i = 0; i < 11; i++) answers.push(await again());
+  assert.deepEqual(answers.map((r) => (r.body === "" ? "" : r.json().continue === false ? "stop" : said(r).permissionDecision ?? "advise")),
+    ["", "", "", "advise", "", "", "", "deny", "deny", "deny", "stop"]);
+  assert.match(said(answers[3]).additionalContext, /4 times/);
+});
+
+test("with the page open, a loop raises a hand and waits for the user", async () => {
+  const close = await openPage();
+  try {
+    await hook("o2", "UserPromptSubmit", { prompt: "fix the test" });
+    const again = () => call1("o2", "a1", "npm test");
+    for (let i = 0; i < 7; i++) await again();
+    let held = again();
+    let q = await waitForApproval("o2");
+    assert.deepEqual([q.kind, q.times, q.detail, q.tool], ["loop", 8, "npm test", "Bash"]);
+    assert.equal((await agentOf("o2", "a1")).status, "waiting");
+    await api("/api/decide", { id: q.id, choice: "allow" });
+    assert.equal((await held).body, "", "Let it go on: the call runs");
+    assert.equal((await agentOf("o2", "a1")).status, "running");
+    for (let i = 0; i < 7; i++) await again(); // and the count starts afresh
+    held = again();
+    q = await waitForApproval("o2");
+    await api("/api/decide", { id: q.id, choice: "deny", message: "Start the database first" });
+    assert.match(said(await held).permissionDecisionReason, /8 times.*Start the database first/);
+  } finally { close(); }
+});
+
+test("Stop ends an agent that is waiting on a loop question", async () => {
+  const close = await openPage();
+  try {
+    await hook("o3", "UserPromptSubmit", { prompt: "go" });
+    for (let i = 0; i < 7; i++) await call1("o3", "a1", "ls");
+    const held = call1("o3", "a1", "ls");
+    await waitForApproval("o3");
+    await api("/api/stop", { session_id: "o3", agent_id: "a1" });
+    assert.equal((await held).json().continue, false);
+    assert.equal((await agentOf("o3", "a1")).status, "stopped");
+  } finally { close(); }
+});
+
+test("a background agent reporting back doesn't lift the user's stop", async () => {
+  await hook("b1", "UserPromptSubmit", { prompt: "go" });
+  await api("/api/stop", { session_id: "b1" });
+  await hook("b1", "UserPromptSubmit", { prompt: "<task-notification> <task-id>a1</task-id> done" });
+  assert.equal((await hook("b1", "PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } })).json().continue, false);
+  const [, e] = (await call("GET", "/api/project?name=shop&events=2")).json().events;
+  assert.deepEqual([e.type, e.summary], ["other", "A background agent reported back"]);
+});
+
+// ---------- Codex ----------
+
+const codex = (session_id: string, hook_event_name: string, extra: object = {}) =>
+  call("POST", "/hooks/codex?project=shop", { body: { session_id, hook_event_name, cwd: "/tmp/shop", ...extra } });
+
+test("Codex gets only the reply fields it accepts, and a stop stays on until the next prompt", async () => {
+  await codex("c1", "UserPromptSubmit", { prompt: "go" });
+  await codex("c1", "SubagentStart", { agent_id: "x1", agent_type: "default" });
+  await api("/api/stop", { session_id: "c1", agent_id: "x1" });
+  const step = (n: number) => codex("c1", "PreToolUse", { agent_id: "x1", tool_name: "Bash", tool_input: { command: `ls ${n}` } });
+  for (const n of [1, 2]) {
+    const r = (await step(n)).json();
+    assert.deepEqual(Object.keys(r), ["hookSpecificOutput"], "Codex rejects `continue` here");
+    assert.deepEqual(Object.keys(r.hookSpecificOutput).sort(), ["hookEventName", "permissionDecision", "permissionDecisionReason"]);
+  }
+  await codex("c1", "SubagentStart", { agent_id: "x2", agent_type: "default" });
+  await codex("c1", "UserPromptSubmit", { agent_id: "x2", prompt: "the lead gives another sub-agent work" });
+  assert.notEqual((await step(3)).body, "", "that doesn't lift the first one's stop");
+  await codex("c1", "UserPromptSubmit", { prompt: "carry on" });
+  assert.equal((await step(4)).body, "", "but your own prompt does");
+  const s = (await call("GET", "/api/project?name=shop")).json().sessions.find((x: any) => x.session_id === "c1");
+  assert.deepEqual([s.source, s.task], ["codex", "go"]);
+});
+
+test("a Codex patch is summed up by the files it touches", async () => {
+  await codex("c2", "PreToolUse", { tool_name: "apply_patch", tool_input: { command: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-1\n+2\n*** Add File: b.ts\n+x\n*** End Patch" } });
+  const [e] = (await call("GET", "/api/project?name=shop&events=1")).json().events;
+  assert.deepEqual([e.tool, e.summary], ["apply_patch", "src/a.ts, b.ts"]);
+});
+
+test("the same event sent twice counts once", async () => {
+  await hook("d1", "UserPromptSubmit", { prompt: "go" });
+  const once = () => call1("d1", "a1", "ls", { tool_use_id: "toolu_1" });
+  await Promise.all([once(), once()]);
+  assert.equal((await agentOf("d1", "a1")).tool_calls, 1);
+});
+
+test("the page can ask for only the events it doesn't have", async () => {
+  const all = (await call("GET", "/api/project?name=shop&events=5")).json().events;
+  const later = (await call("GET", `/api/project?name=shop&after=${all[2].id}`)).json().events;
+  assert.deepEqual(later.map((e: any) => e.id), [all[0].id, all[1].id]);
+});
+
 test("with no page open, permission requests go straight to the terminal", async () => {
   const r = await hook("p0", "PermissionRequest", { tool_name: "Bash", tool_input: { command: "make" } });
   assert.deepEqual([r.status, r.body], [200, ""]);
@@ -268,4 +434,35 @@ test("Stop also answers a request that is waiting for approval", async () => {
   } finally {
     close();
   }
+});
+
+test("open requests on every floor are listed together", async () => {
+  const close = await openPage();
+  try {
+    const ask = (project: string, session_id: string) =>
+      call("POST", `/hooks/claude?project=${project}`, { body: { session_id, hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "make " + project } } });
+    const answers = [ask("shop", "f1"), ask("api", "f2")];
+    let open: any[] = [];
+    for (let i = 0; i < 50 && open.length < 2; i++) {
+      open = (await call("GET", "/api/approvals")).json();
+      if (open.length < 2) await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.deepEqual(open.map((p) => [p.project, p.detail]).sort(), [["api", "make api"], ["shop", "make shop"]]);
+    for (const p of open) await api("/api/decide", { id: p.id, choice: "terminal" });
+    await Promise.all(answers);
+    assert.deepEqual((await call("GET", "/api/approvals")).json(), []);
+  } finally {
+    close();
+  }
+});
+
+test("a team is named after its first prompt, and the page can ask for more or fewer events", async () => {
+  await hook("n1", "UserPromptSubmit", { prompt: "Fix the cart" });
+  await hook("n1", "UserPromptSubmit", { prompt: "Now the tests" });
+  await hook("n1", "PreToolUse", { tool_name: "Read", tool_input: { file_path: "a.ts" } });
+  const get = async (query: string) => (await call("GET", "/api/project?name=shop" + query)).json();
+  const all = await get("");
+  assert.equal(all.sessions.find((s: any) => s.session_id === "n1").task, "Fix the cart");
+  assert.equal((await get("&events=2")).events.length, 2);
+  for (const bad of ["0", "-5", "99999", "x"]) assert.equal((await get("&events=" + bad)).events.length, all.events.length);
 });

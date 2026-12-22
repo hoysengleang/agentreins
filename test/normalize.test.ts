@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLAUDE_HOOK_EVENTS, costsFromOtlp, normalizeClaude, summarize } from "../src/normalize.js";
+import { CLAUDE_HOOK_EVENTS, costsFromOtlp, normalizeHook, summarize } from "../src/normalize.js";
+
+const claude = (raw: any, project?: string) => normalizeHook(raw, "claude-code", project);
 
 test("each hook event maps to its event type", () => {
   const expected: Record<string, string> = {
@@ -16,22 +18,22 @@ test("each hook event maps to its event type", () => {
   };
   assert.deepEqual([...CLAUDE_HOOK_EVENTS].sort(), Object.keys(expected).sort());
   for (const [hook, type] of Object.entries(expected)) {
-    assert.equal(normalizeClaude({ hook_event_name: hook }).type, type, hook);
+    assert.equal(claude({ hook_event_name: hook }).type, type, hook);
   }
-  assert.equal(normalizeClaude({ hook_event_name: "Notification" }).type, "other");
-  assert.equal(normalizeClaude({}).type, "other");
+  assert.equal(claude({ hook_event_name: "Notification" }).type, "other");
+  assert.equal(claude({}).type, "other");
 });
 
 test("project comes from the override, then the cwd folder, then 'unknown'", () => {
-  assert.equal(normalizeClaude({ cwd: "/home/a/shop" }, "billing").project, "billing");
-  assert.equal(normalizeClaude({ cwd: "/home/a/shop" }).project, "shop");
-  assert.equal(normalizeClaude({ cwd: "/home/a/shop" }, "   ").project, "shop");
-  assert.equal(normalizeClaude({}).project, "unknown");
-  assert.equal(normalizeClaude({}, "x".repeat(300)).project.length, 100);
+  assert.equal(claude({ cwd: "/home/a/shop" }, "billing").project, "billing");
+  assert.equal(claude({ cwd: "/home/a/shop" }).project, "shop");
+  assert.equal(claude({ cwd: "/home/a/shop" }, "   ").project, "shop");
+  assert.equal(claude({}).project, "unknown");
+  assert.equal(claude({}, "x".repeat(300)).project.length, 100);
 });
 
 test("missing ids fall back to safe defaults", () => {
-  const ev = normalizeClaude({ hook_event_name: "PreToolUse", session_id: 42, agent_id: "" });
+  const ev = claude({ hook_event_name: "PreToolUse", session_id: 42, agent_id: "" });
   assert.equal(ev.session_id, "unknown");
   assert.equal(ev.agent_id, "main");
   assert.equal(ev.source, "claude-code");
@@ -39,7 +41,7 @@ test("missing ids fall back to safe defaults", () => {
 });
 
 test("summary is the command or path, relative to the project", () => {
-  const ev = normalizeClaude({
+  const ev = claude({
     hook_event_name: "PreToolUse",
     cwd: "/home/a/shop",
     tool_name: "Read",

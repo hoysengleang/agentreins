@@ -1,0 +1,104 @@
+{
+  "description": "Tells the agentreins office what each agent is doing",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 119 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 119 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 9 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -q -sf --noproxy \"*\" -m 2 --data-binary @- \"http://127.0.0.1:7788/hooks/claude\" || exit 0",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

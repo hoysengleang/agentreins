@@ -1,22 +1,32 @@
 {
   "name": "agentreins",
   "version": "0.1.0",
-  "description": "Watch and stop your coding agents and their sub-agents, per project. Local web page fed by Claude Code hooks.",
+  "description": "See every sub-agent. Stop the one that's running away. A live local office for Claude Code and Codex, with limits per sub-agent, a loop brake, approvals and replay.",
   "scripts": {
     "start": "node dist/cli.js",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc",
     "dev": "tsx src/cli.ts",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build",
-    "test": "tsx --test test/*.test.ts"
+    "demo": "tsx src/cli.ts --port 7799 --db :memory:",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "build": "tsc",
+    "check": "npm run typecheck && npm test && npm run build",
+    "bench": "npm run build && node --disable-warning=ExperimentalWarning scripts/bench.mjs",
+    "prepublishOnly": "npm run check"
   },
   "keywords": [
-    "agents",
+    "claude-code",
+    "codex",
     "sub-agents",
-    "hooks",
+    "ai-agents",
+    "coding-agents",
+    "guardrails",
+    "budget",
+    "token-usage",
+    "cost-tracking",
     "observability",
     "dashboard",
-    "claude-code"
+    "hooks",
+    "local-first"
   ],
   "type": "module",
   "devDependencies": {

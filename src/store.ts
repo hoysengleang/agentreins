@@ -1,7 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AgentEvent, CostRecord } from "./normalize.js";
+import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./guard.js";
 
 export type AgentStatus = "running" | "waiting" | "idle" | "done" | "stopped";
 
@@ -23,10 +24,21 @@ export type AgentRow = {
   output_tokens: number;
   cache_read_tokens: number;
   cache_creation_tokens: number;
+  /** This agent's own limits. Null = use the project's, 0 = no limit. */
+  limit_usd: number | null;
+  limit_minutes: number | null;
+  limit_calls: number | null;
+  /** How far the limit talk has got: see LimitTalk in guard.ts. */
+  limit_stage: number;
+  limit_told: number | null;
+  /** The work clock stands still while an agent waits for you or has finished. */
+  idle_since: number | null;
+  idle_s: number;
 };
 
 export type SessionRow = {
   session_id: string;
+  source: string | null;
   project: string;
   cwd: string | null;
   started: number;
@@ -36,6 +48,12 @@ export type SessionRow = {
   cost_usd: number;
   budget_usd: number | null;
 };
+
+/** A session as the page sees it. `task` is its first prompt still in the history: what the team is called. */
+export type TeamRow = SessionRow & { task: string | null };
+
+/** An agent as the page sees it: `limits` and `use` are null for the lead, whose brake is the team budget. */
+export type AgentView = AgentRow & { limits: Limits | null; use: Use };
 
 export type ProjectRow = {
   project: string;
@@ -64,6 +82,7 @@ const TABLES: Record<string, Record<string, string>> = {
   },
   sessions: {
     session_id: "TEXT PRIMARY KEY",
+    source: "TEXT",
     project: "TEXT NOT NULL",
     cwd: "TEXT",
     started: "REAL NOT NULL",
@@ -91,12 +110,26 @@ const TABLES: Record<string, Record<string, string>> = {
     output_tokens: "INTEGER NOT NULL DEFAULT 0",
     cache_read_tokens: "INTEGER NOT NULL DEFAULT 0",
     cache_creation_tokens: "INTEGER NOT NULL DEFAULT 0",
+    limit_usd: "REAL",
+    limit_minutes: "REAL",
+    limit_calls: "INTEGER",
+    limit_stage: "INTEGER NOT NULL DEFAULT 0",
+    limit_told: "REAL",
+    idle_since: "REAL",
+    idle_s: "REAL NOT NULL DEFAULT 0",
+  },
+  limits: {
+    project: "TEXT PRIMARY KEY",
+    usd: "REAL",
+    minutes: "REAL",
+    calls: "INTEGER",
   },
 };
 
 const EXTRA = `
 CREATE INDEX IF NOT EXISTS events_project ON events(project, id);
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
+CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, last_seen);
 `;
 
 /** Days of event history to keep. Sessions and agent totals are kept. */
@@ -104,15 +137,40 @@ const RETENTION_DAYS = 30;
 
 export class Store {
   private db: DatabaseSync;
+  private statements = new Map<string, StatementSync>();
   private defaultBudget: number | null;
+  private defaultLimits: Limits;
 
-  constructor(path: string, opts: { defaultBudget?: number | null } = {}) {
+  constructor(path: string, opts: { defaultBudget?: number | null; defaultLimits?: Limits } = {}) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.defaultBudget = opts.defaultBudget ?? null;
-    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.defaultLimits = opts.defaultLimits ?? NO_LIMITS;
+    // Every hook waits for its event to be saved, so saving has to be quick. With NORMAL a power cut can lose the
+    // last few events, but never damages the file.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     this.migrate();
-    this.db.prepare(`DELETE FROM events WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
+    this.sql(`DELETE FROM events WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
+  }
+
+  /** A prepared statement, kept for next time. */
+  private sql(text: string): StatementSync {
+    let st = this.statements.get(text);
+    if (!st) this.statements.set(text, (st = this.db.prepare(text)));
+    return st;
+  }
+
+  /** Run several writes as one, which is both safer and several times faster. */
+  private together<T>(work: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const result = work();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   /** Create tables, and add any columns an older database is missing. */
@@ -130,54 +188,62 @@ export class Store {
   }
 
   hasSession(session_id: string): boolean {
-    return Boolean(this.db.prepare(`SELECT 1 FROM sessions WHERE session_id = ?`).get(session_id));
+    return Boolean(this.sql(`SELECT 1 FROM sessions WHERE session_id = ?`).get(session_id));
   }
 
   /** The folder Claude Code was last started in for this project, where its .claude/ settings live. */
   projectDir(project: string): string | null {
-    const r = this.db
-      .prepare(`SELECT cwd FROM sessions WHERE project = ? AND cwd IS NOT NULL ORDER BY last_seen DESC LIMIT 1`)
+    const r = this
+      .sql(`SELECT cwd FROM sessions WHERE project = ? AND cwd IS NOT NULL ORDER BY last_seen DESC LIMIT 1`)
       .get(project) as { cwd: string } | undefined;
     return r?.cwd ?? null;
   }
 
   session(session_id: string): SessionRow | undefined {
-    return this.db.prepare(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
+    return this.sql(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
   }
 
-  /** Save an event and update the session and agent it belongs to. Returns the event id. */
+  /** Save an event and update the session and agent it belongs to. Returns the event id. ui/replay.js mirrors these rules. */
   record(ev: AgentEvent, cwd: string | null): number {
-    const { db } = this;
-    db.prepare(
-      `INSERT INTO sessions (session_id, project, cwd, started, last_seen, budget_usd) VALUES (?, ?, ?, ?, ?, ?)
+    return this.together(() => this.write(ev, cwd));
+  }
+
+  private write(ev: AgentEvent, cwd: string | null): number {
+    this.sql(
+      `INSERT INTO sessions (session_id, source, project, cwd, started, last_seen, budget_usd) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET last_seen = excluded.last_seen, ended = NULL`,
-    ).run(ev.session_id, ev.project, cwd, ev.ts, ev.ts, this.defaultBudget);
+    ).run(ev.session_id, ev.source, ev.project, cwd, ev.ts, ev.ts, this.defaultBudget);
 
     if (ev.type === "session_end") {
-      db.prepare(`UPDATE sessions SET ended = ? WHERE session_id = ?`).run(ev.ts, ev.session_id);
+      this.sql(`UPDATE sessions SET ended = ? WHERE session_id = ?`).run(ev.ts, ev.session_id);
     } else if (ev.type !== "budget") {
       const status = agentStatus(ev);
       // 'stopped' sticks until a new prompt or a new start of that agent.
       const unstick = ev.type === "prompt" || ev.type === "agent_start" ? 1 : 0;
-      db.prepare(
-        `INSERT INTO agents (session_id, agent_id, agent_type, status, started, last_seen, last_type) VALUES (?, ?, ?, ?, ?, ?, ?)
+      const idle = status === "running" ? null : ev.ts;
+      this.sql(
+        `INSERT INTO agents (session_id, agent_id, agent_type, status, started, last_seen, last_type, idle_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, agent_id) DO UPDATE SET
+           idle_s = agents.idle_s + COALESCE(excluded.last_seen - agents.idle_since, 0),
+           idle_since = excluded.idle_since,
            agent_type = COALESCE(excluded.agent_type, agents.agent_type),
            last_seen = excluded.last_seen,
            last_type = excluded.last_type,
            status = CASE WHEN agents.status = 'stopped' AND ? = 0 THEN 'stopped' ELSE excluded.status END`,
-      ).run(ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, ev.type, unstick);
+      ).run(ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, ev.type, idle, unstick);
 
-      if ((ev.type === "tool_call" || ev.type === "permission") && ev.decision !== "stop") {
-        db.prepare(
-          `UPDATE agents SET last_tool = ?, last_summary = ?${ev.type === "tool_call" ? ", tool_calls = tool_calls + 1" : ""}
+      // someone who comes back after reaching a limit is told about it again before being stopped
+      if (ev.type === "agent_start") this.setLimitStage(ev.session_id, ev.agent_id, 0, ev.ts);
+      if ((ev.type === "tool_call" || ev.type === "permission" || ev.type === "loop") && ev.decision !== "stop" && ev.decision !== "deny") {
+        this.sql(
+          `UPDATE agents SET last_tool = ?, last_summary = ?${ev.type === "permission" ? "" : ", tool_calls = tool_calls + 1"}
            WHERE session_id = ? AND agent_id = ?`,
         ).run(ev.tool ?? null, ev.summary ?? null, ev.session_id, ev.agent_id);
       }
     }
 
-    const r = db
-      .prepare(
+    const r = this
+      .sql(
         `INSERT INTO events (ts, source, project, session_id, agent_id, agent_type, type, hook, tool, summary, decision, reason)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
@@ -191,9 +257,14 @@ export class Store {
   /** Add one model request's tokens and cost. Ignored for sessions agentreins hasn't seen through hooks. */
   addCost(c: CostRecord): boolean {
     if (!this.hasSession(c.session_id)) return false;
+    this.together(() => this.writeCost(c));
+    return true;
+  }
+
+  private writeCost(c: CostRecord): void {
     const now = Date.now() / 1000;
-    this.db
-      .prepare(
+    this
+      .sql(
         `INSERT INTO agents (session_id, agent_id, status, started, last_seen, model, cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens)
          VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, agent_id) DO UPDATE SET
@@ -208,18 +279,52 @@ export class Store {
         c.session_id, c.agent_id, now, now, c.model ?? null, c.cost_usd,
         c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens,
       );
-    this.db.prepare(`UPDATE sessions SET cost_usd = cost_usd + ? WHERE session_id = ?`).run(c.cost_usd, c.session_id);
+    this.sql(`UPDATE sessions SET cost_usd = cost_usd + ? WHERE session_id = ?`).run(c.cost_usd, c.session_id);
+  }
+
+  /** The limits every sub-agent in a project works under, unless it has its own. */
+  projectLimits(project: string): Limits {
+    const r = this.sql(`SELECT usd, minutes, calls FROM limits WHERE project = ?`).get(project) as Limits | undefined;
+    return mergeLimits(r, this.defaultLimits);
+  }
+
+  /** Set a project's limits. Null falls back to what the server was started with, 0 means no limit. */
+  setProjectLimits(project: string, l: Limits): boolean {
+    if (!this.sql(`SELECT 1 FROM sessions WHERE project = ? LIMIT 1`).get(project)) return false;
+    this.sql(
+      `INSERT INTO limits (project, usd, minutes, calls) VALUES (?, ?, ?, ?)
+       ON CONFLICT(project) DO UPDATE SET usd = excluded.usd, minutes = excluded.minutes, calls = excluded.calls`,
+    ).run(project, l.usd, l.minutes, l.calls);
+    this.sql(`UPDATE agents SET limit_stage = 0, limit_told = NULL WHERE session_id IN (SELECT session_id FROM sessions WHERE project = ? AND ended IS NULL)`).run(project);
     return true;
   }
 
+  /** Set one sub-agent's own limits. Null falls back to the project's, 0 means no limit. */
+  setAgentLimits(session_id: string, agent_id: string, l: Limits): boolean {
+    const r = this
+      .sql(`UPDATE agents SET limit_usd = ?, limit_minutes = ?, limit_calls = ?, limit_stage = 0, limit_told = NULL WHERE session_id = ? AND agent_id = ? AND agent_id != 'main'`)
+      .run(l.usd, l.minutes, l.calls, session_id, agent_id);
+    return Number(r.changes) > 0;
+  }
+
+  /** Remember that a sub-agent has been told about its limit. */
+  setLimitStage(session_id: string, agent_id: string, stage: number, ts: number): void {
+    this.sql(`UPDATE agents SET limit_stage = ?, limit_told = ? WHERE session_id = ? AND agent_id = ?`).run(stage, ts, session_id, agent_id);
+  }
+
+  agent(session_id: string, agent_id: string, project: string, now: number): AgentView | undefined {
+    const a = this.sql(`SELECT * FROM agents WHERE session_id = ? AND agent_id = ?`).get(session_id, agent_id) as AgentRow | undefined;
+    return a && view(a, this.projectLimits(project), now);
+  }
+
   setBudget(session_id: string, usd: number | null): boolean {
-    const r = this.db.prepare(`UPDATE sessions SET budget_usd = ? WHERE session_id = ?`).run(usd, session_id);
+    const r = this.sql(`UPDATE sessions SET budget_usd = ? WHERE session_id = ?`).run(usd, session_id);
     return Number(r.changes) > 0;
   }
 
   /** Returns the budget if this session has spent at least that much, else null. */
   overBudget(session_id: string): number | null {
-    const s = this.db.prepare(`SELECT cost_usd, budget_usd FROM sessions WHERE session_id = ?`).get(session_id) as
+    const s = this.sql(`SELECT cost_usd, budget_usd FROM sessions WHERE session_id = ?`).get(session_id) as
       | { cost_usd: number; budget_usd: number | null }
       | undefined;
     return s && s.budget_usd != null && s.cost_usd >= s.budget_usd ? s.budget_usd : null;
@@ -227,12 +332,12 @@ export class Store {
 
   /** Is a stop pending for this agent, either for the agent itself or its whole session? */
   stopPending(session_id: string, agent_id: string): boolean {
-    const s = this.db.prepare(`SELECT stop_requested FROM sessions WHERE session_id = ?`).get(session_id) as
+    const s = this.sql(`SELECT stop_requested FROM sessions WHERE session_id = ?`).get(session_id) as
       | { stop_requested: number }
       | undefined;
     if (s?.stop_requested) return true;
-    const a = this.db
-      .prepare(`SELECT stop_requested FROM agents WHERE session_id = ? AND agent_id = ?`)
+    const a = this
+      .sql(`SELECT stop_requested FROM agents WHERE session_id = ? AND agent_id = ?`)
       .get(session_id, agent_id) as { stop_requested: number } | undefined;
     return Boolean(a?.stop_requested);
   }
@@ -240,38 +345,39 @@ export class Store {
   /** Ask for a stop. Without agent_id, every agent in the session stops. Returns false if the target is unknown. */
   requestStop(session_id: string, agent_id?: string): boolean {
     const r = agent_id
-      ? this.db.prepare(`UPDATE agents SET stop_requested = 1 WHERE session_id = ? AND agent_id = ?`).run(session_id, agent_id)
-      : this.db.prepare(`UPDATE sessions SET stop_requested = 1 WHERE session_id = ?`).run(session_id);
+      ? this.sql(`UPDATE agents SET stop_requested = 1 WHERE session_id = ? AND agent_id = ?`).run(session_id, agent_id)
+      : this.sql(`UPDATE sessions SET stop_requested = 1 WHERE session_id = ?`).run(session_id);
     return Number(r.changes) > 0;
   }
 
   /** Withdraw a pending stop. Without agent_id, clears the session's and all its agents' stops. */
   clearStop(session_id: string, agent_id?: string): void {
     if (agent_id) {
-      this.db.prepare(`UPDATE agents SET stop_requested = 0 WHERE session_id = ? AND agent_id = ?`).run(session_id, agent_id);
+      this.sql(`UPDATE agents SET stop_requested = 0 WHERE session_id = ? AND agent_id = ?`).run(session_id, agent_id);
       return;
     }
-    this.db.prepare(`UPDATE sessions SET stop_requested = 0 WHERE session_id = ?`).run(session_id);
-    this.db.prepare(`UPDATE agents SET stop_requested = 0 WHERE session_id = ?`).run(session_id);
+    this.sql(`UPDATE sessions SET stop_requested = 0 WHERE session_id = ?`).run(session_id);
+    this.sql(`UPDATE agents SET stop_requested = 0 WHERE session_id = ?`).run(session_id);
   }
 
   /** Clear a "needs you" flag the user says is already handled (answered in the terminal). */
   dismissWaiting(session_id: string, agent_id: string): boolean {
-    const r = this.db
-      .prepare(`UPDATE agents SET status = 'running' WHERE session_id = ? AND agent_id = ? AND status = 'waiting'`)
+    const r = this
+      .sql(`UPDATE agents SET status = 'running' WHERE session_id = ? AND agent_id = ? AND status = 'waiting'`)
       .run(session_id, agent_id);
     return Number(r.changes) > 0;
   }
 
-  markStopped(session_id: string, agent_id: string): void {
-    this.db
-      .prepare(`UPDATE agents SET status = 'stopped', stop_requested = 0 WHERE session_id = ? AND agent_id = ?`)
+  /** `keep` leaves the stop in force, for tools that can only be refused one call at a time. */
+  markStopped(session_id: string, agent_id: string, keep = false): void {
+    this
+      .sql(`UPDATE agents SET status = 'stopped', stop_requested = ${keep ? 1 : 0}, idle_since = COALESCE(idle_since, last_seen) WHERE session_id = ? AND agent_id = ?`)
       .run(session_id, agent_id);
   }
 
   projects(): ProjectRow[] {
-    return this.db
-      .prepare(
+    return this
+      .sql(
         `SELECT s.project AS project, COUNT(*) AS sessions, MAX(s.last_seen) AS last_seen, SUM(s.cost_usd) AS cost_usd,
            (SELECT COUNT(*) FROM agents a JOIN sessions s2 ON a.session_id = s2.session_id
              WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'running') AS running_agents,
@@ -282,26 +388,33 @@ export class Store {
       .all() as ProjectRow[];
   }
 
-  project(project: string, eventLimit = 300) {
-    const sessions = this.db
-      .prepare(`SELECT * FROM sessions WHERE project = ? ORDER BY last_seen DESC LIMIT 12`)
-      .all(project) as SessionRow[];
+  /** One project for the page. `after` leaves out events the page already has. */
+  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000) {
+    const limits = this.projectLimits(project);
+    const sessions = this
+      .sql(
+        `SELECT s.*, (SELECT summary FROM events e WHERE e.session_id = s.session_id AND e.type = 'prompt' AND e.summary IS NOT NULL ORDER BY e.id LIMIT 1) AS task
+         FROM sessions s WHERE s.project = ? ORDER BY s.last_seen DESC LIMIT 12`,
+      )
+      .all(project) as TeamRow[];
     const ids = sessions.map((s) => s.session_id);
     const agents = ids.length
-      ? (this.db
-          .prepare(`SELECT * FROM agents WHERE session_id IN (${ids.map(() => "?").join(",")}) ORDER BY started`)
+      ? (this
+          .sql(`SELECT * FROM agents WHERE session_id IN (${ids.map(() => "?").join(",")}) ORDER BY started`)
           .all(...ids) as AgentRow[])
       : [];
-    const events = this.db
-      .prepare(`SELECT * FROM events WHERE project = ? ORDER BY id DESC LIMIT ?`)
-      .all(project, eventLimit);
+    const events = this
+      .sql(`SELECT * FROM events WHERE project = ? AND id > ? ORDER BY id DESC LIMIT ?`)
+      .all(project, after, eventLimit);
     return {
-      sessions: sessions.map((s) => ({ ...s, agents: agents.filter((a) => a.session_id === s.session_id) })),
+      limits,
+      sessions: sessions.map((s) => ({ ...s, agents: agents.filter((a) => a.session_id === s.session_id).map((a) => view(a, limits, now)) })),
       events,
     };
   }
 
   close(): void {
+    this.statements.clear();
     this.db.close();
   }
 }
@@ -310,5 +423,12 @@ function agentStatus(ev: AgentEvent): AgentStatus {
   if (ev.type === "agent_stop") return "done";
   if (ev.type === "stop") return "idle";
   if (ev.type === "permission") return "waiting";
+  if (ev.type === "loop" && ev.decision !== "deny") return "waiting";
   return "running";
+}
+
+function view(a: AgentRow, project: Limits, now: number): AgentView {
+  const seconds = Math.max(0, (a.idle_since ?? now) - a.started - a.idle_s);
+  const own = { usd: a.limit_usd, minutes: a.limit_minutes, calls: a.limit_calls };
+  return { ...a, use: { usd: a.cost_usd, minutes: seconds / 60, calls: a.tool_calls }, limits: a.agent_id === "main" ? null : mergeLimits(own, project) };
 }

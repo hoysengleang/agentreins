@@ -1,445 +1,624 @@
-import { Office, roleName, bubbleText, money } from "./office.js";
+import { Office, floorNames } from "./office.js";
 import { View, drawPerson, baseLook, SKINS, HAIRS, SHIRTS, STYLES } from "./scene.js";
+import { h, icon, render } from "./dom.js";
+import { Timeline } from "./timeline.js";
+import { officeAt, lanesOf } from "./replay.js";
+import { cautions } from "./cautions.js";
+import { DemoOffice } from "./demo.js";
+import { LIMITS, STATUS, ago, clock, doing, doingNow, lasted, limitShare, limitTone, limitsText, money, roleName, teamTitle, tokens } from "./labels.js";
 
 const $ = (id) => document.getElementById(id);
-let projects = [];
-let project = decodeURIComponent(location.hash.slice(1)) || null;
-let detail = null;
+const params = new URLSearchParams(location.search);
+const wide = matchMedia("(min-width: 1000px)");
+
+const demo = params.has("demo") ? new DemoOffice(() => refreshSoon()) : null;
+let projects = [], project = decodeURIComponent(location.hash.slice(1)) || null;
+let detail = null; // this floor as it is now
+let approvals = []; // requests waiting for an answer, on every floor
+let history = []; // this floor's events, oldest first
+let shown = null; // the floor as the page shows it: `detail`, or a moment in the past
+let names = new Map();
 let selected = null; // "session:agent"
-const seenEvents = new Set();
+let replay = null; // { at, playing, t0, t1 }
+let speed = 8, range = 900;
+let tab = "teams", view = "timeline";
+let budgetFor = null; // the team whose budget is being edited
+let limitsFor = null; // whose limits are being edited: "project", or an agent's key
 
-const office = new Office($("office"), { onSelect: (k) => select(k) });
+const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem("agentreins." + key)) ?? fallback; } catch { return fallback; } };
+const save = (key, value) => { try { localStorage.setItem("agentreins." + key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* private mode: keep it for this visit */ } };
+let wardrobe = load("wardrobe", {}); // looks chosen per role, kept in this browser only
+let notify = load("notify", false) && globalThis.Notification?.permission === "granted";
+
+const office = new Office($("office"), { onSelect: (k) => select(k), onHover: (k) => markHover(k) });
 window.__agentreins = { office }; // handy for debugging in the console
-$("zoomIn").addEventListener("click", () => office.zoomAt(1.25));
-$("zoomOut").addEventListener("click", () => office.zoomAt(0.8));
-$("zoomFit").addEventListener("click", () => office.fit());
-
-// Wardrobe: looks chosen per role ("uniforms"), kept in this browser only.
-const WARDROBE_KEY = "agentreins.wardrobe";
-let wardrobe = {};
-try { wardrobe = JSON.parse(localStorage.getItem(WARDROBE_KEY) || "{}") || {}; } catch { wardrobe = {}; }
 office.setWardrobe(wardrobe);
-function saveWardrobe() {
-  try { localStorage.setItem(WARDROBE_KEY, JSON.stringify(wardrobe)); } catch { /* private mode: keep it for this visit */ }
-  office.setWardrobe(wardrobe);
-  renderFile();
-}
+const timeline = new Timeline(
+  { plot: $("plot"), plotBox: $("plotBox"), labels: $("laneLabels"), axis: $("axis"), range: $("scrub"), head: $("head"), tip: $("tip"), empty: $("tlEmpty") },
+  { onSeek: seek, onPick: (k) => select(k, false), onHover: (k) => office.setHover(k) },
+);
 
-function h(tag, attrs, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
-  return el;
-}
-
-const ago = (sec) => sec < 90 ? "just now" : sec < 3600 ? `${Math.round(sec / 60)} min ago` : `${Math.round(sec / 3600)} h ago`;
-const tokens = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
-const time = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
-const STATUS = { running: "Working", waiting: "Needs you", idle: "On a break", done: "Done", stopped: "Stopped" };
+// ---------- data ----------
 
 async function api(path, body) {
+  if (demo) return demo.request(path, body);
   const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
 
-// ---------- data ----------
-async function loadProjects() {
-  projects = await api("/api/projects");
-  if (!project && projects.length) project = projects[0].project;
-  renderFloors();
+async function loadAll() {
+  const [ps, asks] = await Promise.all([api("/api/projects"), api("/api/approvals")]);
+  projects = ps;
+  if (!project && ps.length) project = ps[0].project;
+  const floor = project;
+  // ask only for the events this page doesn't have yet
+  const d = floor ? await api(`/api/project?events=1000&after=${history.at(-1)?.id ?? 0}&name=${encodeURIComponent(floor)}`) : null;
+  if (floor !== project) return; // moved to another floor meanwhile
+  setApprovals(asks);
+  const last = history.at(-1)?.id ?? 0;
+  history.push(...(d?.events ?? []).filter((e) => e.id > last).reverse());
+  if (history.length > 4000) history.splice(0, history.length - 4000);
+  if (d) d.events = history.slice(-300).reverse(); // newest first
+  detail = d;
+  names = floorNames(d?.sessions ?? []);
+  office.setNames(names);
+  if (staffFor !== project) loadStaff().catch(fail);
+  renderAll();
 }
-async function loadDetail() {
-  detail = project ? await api("/api/project?name=" + encodeURIComponent(project)) : null;
-  office.setData(detail, project);
-  renderApprovals();
-  renderStats();
+const serverNow = () => Date.now() / 1000 + (detail ? liveOffset : 0);
+let liveOffset = 0;
+
+/** Work out what to show (now, or a moment in the past) and hand it to the office. */
+function present({ teleport = false } = {}) {
+  if (detail?.now && !replay) liveOffset = detail.now - Date.now() / 1000;
+  if (replay) {
+    shown = officeAt(history, replay.at);
+    for (const s of shown.sessions) s.task = detail?.sessions.find((x) => x.session_id === s.session_id)?.task ?? s.task;
+  } else shown = detail;
+  office.rate = replay?.playing ? Math.min(speed, 8) : 1;
+  office.setData(shown, project, { teleport });
+}
+
+function renderAll({ teleport } = {}) {
+  document.body.classList.toggle("bare", !project); // nothing connected yet: just the office and how to start
+  present({ teleport });
+  renderBar();
+  renderBanner();
+  renderWelcome();
   renderTeams();
-  renderFile();
-  renderLog();
-  updateTitle();
-  if (staffFor !== project) loadStaff().catch(console.error);
+  renderAsks();
+  renderCard();
+  renderTimeline();
+  if (view === "log") renderLog();
+  layoutPanels();
 }
+
 function goFloor(name) {
   if (name === project) return;
   project = name;
-  selected = null;
+  selected = null; replay = null; detail = null; history = []; budgetFor = limitsFor = null;
   office.setSelected(null);
-  seenEvents.clear();
-  history.replaceState(null, "", "#" + encodeURIComponent(name));
-  renderFloors();
-  loadDetail().catch(console.error);
+  window.history.replaceState(null, "", location.search + "#" + encodeURIComponent(name));
+  loadAll().catch(fail);
 }
-function select(key) {
-  selected = selected === key ? null : key;
+function select(key, toggle = true) {
+  selected = toggle && selected === key ? null : key;
+  layoutPanels();
   office.setSelected(selected);
-  renderTeams();
-  renderFile();
+  renderTeams(); renderCard(); renderTimeline(); layoutPanels();
+  if (selected && !wide.matches && toggle) $("card").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
-function findAgent(key) {
-  if (!detail || !key) return null;
-  const i = key.indexOf(":");
-  const s = detail.sessions.find((x) => x.session_id === key.slice(0, i));
-  const a = s?.agents.find((x) => x.agent_id === key.slice(i + 1));
-  return a ? { s, a } : null;
+function markHover(key) {
+  for (const el of document.querySelectorAll(".who.hover")) el.classList.remove("hover");
+  if (key) document.querySelector(`.who[data-agent="${CSS.escape(key)}"]`)?.classList.add("hover");
 }
-async function act(e, path, body) {
-  e.currentTarget.disabled = true;
-  try { await api(path, body); } catch (err) { alert("agentreins: " + err.message); }
-  loadDetail().catch(console.error);
+function find(d, key) {
+  if (!d || !key) return null;
+  const i = key.indexOf(":"), s = d.sessions.find((x) => x.session_id === key.slice(0, i)), a = s?.agents.find((x) => x.agent_id === key.slice(i + 1));
+  return a ? { s, a, key } : null;
+}
+const keyOf = (s, a) => s.session_id + ":" + a.agent_id;
+const nameOf = (s, a) => names.get(keyOf(s, a)) ?? null;
+
+let toastTimer = null;
+function toast(text) {
+  $("toast").textContent = text; $("toast").hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6000);
+}
+const fail = (err) => { console.error(err); toast(err.message); };
+async function act(el, path, body) {
+  el.disabled = true;
+  try { await api(path, body); } catch (err) { fail(err); el.disabled = false; }
+  loadAll().catch(fail);
 }
 
-// ---------- top ----------
-function renderFloors() {
-  const nav = $("floors");
-  nav.replaceChildren();
-  if (!projects.length) { nav.append(h("span", { class: "empty" }, "No projects yet")); return; }
-  for (const p of projects) {
-    nav.append(h("button", { class: "floor", "aria-current": p.project === project ? "true" : "false", title: p.project, onclick: () => goFloor(p.project) },
-      p.project,
-      p.waiting_agents ? h("span", { class: "n warn", title: "Waiting for your permission" }, p.waiting_agents + " need you") : null,
-      p.running_agents ? h("span", { class: "n", title: "Agents working" }, p.running_agents) : null));
+// ---------- top bar ----------
+
+function renderBar() {
+  render($("floors"), projects.length ? projects.map((p) => h("button", { class: "floor", "data-key": p.project, "data-act": "floor", "data-floor": p.project, "aria-current": String(p.project === project) },
+    p.project,
+    p.waiting_agents ? h("span", { class: "n warn" }, p.waiting_agents === 1 ? "1 needs you" : `${p.waiting_agents} need you`)
+      : p.running_agents ? h("span", { class: "n", title: "Agents working" }, p.running_agents) : null)) : null);
+  const live = (detail?.sessions ?? []).filter((s) => !s.ended), agents = live.flatMap((s) => s.agents);
+  const working = agents.filter((a) => a.status === "running").length, spend = (detail?.sessions ?? []).reduce((n, s) => n + (s.cost_usd || 0), 0);
+  render($("sum"), detail ? [h("span", {}, h("b", {}, working), " working"), spend > 0 ? h("span", { title: "Spent by the teams listed here" }, h("b", {}, money(spend)), " spent") : null] : null);
+  const night = document.documentElement.dataset.theme === "night";
+  render($("themeBtn"), icon(night ? "sun" : "moon"));
+  $("themeBtn").setAttribute("aria-label", night ? "Switch to day" : "Switch to night");
+  render($("notifyBtn"), icon(notify ? "bell" : "bellOff"));
+  $("notifyBtn").setAttribute("aria-label", notify ? "Turn off desktop alerts" : "Alert me on the desktop when an agent needs me");
+  $("notifyBtn").title = notify ? "Desktop alerts are on" : "Desktop alerts are off";
+  $("notifyBtn").setAttribute("aria-pressed", String(notify));
+  const waiting = projects.reduce((n, p) => n + (p.waiting_agents || 0), 0);
+  document.title = (waiting ? `(${waiting}) ` : "") + "agentreins" + (project ? " · " + project : "");
+  const mark = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke-linecap='round'><rect width='32' height='32' rx='7' fill='#143a2b'/><circle cx='13' cy='17' r='6.5' stroke='#f0bf62' stroke-width='3.4'/><path d='M20 9v10.5c0 3 1.6 4.4 4.5 3.8' stroke='#dfe9dd' stroke-width='3.4'/>${waiting ? "<circle cx='25' cy='7' r='6.5' fill='#ffb52e' stroke='#143a2b' stroke-width='2'/>" : ""}</svg>`;
+  const href = "data:image/svg+xml," + encodeURIComponent(mark);
+  if ($("favicon").getAttribute("href") !== href) $("favicon").setAttribute("href", href);
+}
+
+function renderBanner() {
+  const b = $("banner");
+  b.hidden = !demo && !replay;
+  b.classList.toggle("replay", !!replay);
+  if (replay) render(b, h("span", {}, "Replay of ", h("b", {}, clock(replay.at))), h("button", { type: "button", "data-act": "live" }, "Back to live"));
+  else if (demo) render(b, h("span", {}, "Demo office with made-up agents"), h("a", { href: "/" }, "Leave the demo"));
+}
+
+const PORT = location.port && location.port !== "7788" ? ` --port ${location.port}` : ""; // so the commands reach this office
+const command = (text) => h("div", { class: "cmd" }, h("code", {}, text), h("button", { type: "button", "data-act": "copy", "data-text": text, "aria-label": "Copy " + text }, icon("copy")));
+function renderWelcome() {
+  const box = $("welcome"), empty = !replay && detail && !office.visibleSessions().length;
+  box.hidden = !(empty || (!project && !demo));
+  if (box.hidden) return;
+  if (project) {
+    render(box, h("h1", {}, "Everyone's gone home"), h("p", {}, `Start Claude Code or Codex in ${project} and the team will walk in.`));
+    return;
   }
-}
-
-function renderStats() {
-  const box = $("stats");
-  box.replaceChildren();
-  const sessions = detail?.sessions ?? [];
-  const live = sessions.filter((s) => !s.ended);
-  const agents = live.flatMap((s) => s.agents);
-  const working = agents.filter((a) => a.status === "running").length;
-  const waiting = agents.filter((a) => a.status === "waiting").length;
-  const spend = sessions.reduce((n, s) => n + (s.cost_usd || 0), 0);
-  const tool = sessions.reduce((n, s) => n + s.agents.reduce((m, a) => m + a.tool_calls, 0), 0);
-  const stat = (k, v, cls) => h("div", { class: "stat" + (cls ? " " + cls : "") }, h("div", { class: "k" }, k), h("div", { class: "v" }, v));
-  box.append(
-    stat("Working now", String(working)),
-    stat("Needs you", String(waiting), waiting ? "warn" : ""),
-    stat("Spend", spend > 0 ? money(spend) : "—"),
-    stat("Tool calls", String(tool)),
-  );
-  $("officeTitle").textContent = project ? `Office · ${project}` : "Office";
+  render(box, h("h1", {}, "Your office is open"),
+    h("p", {}, "Connect a project, then use Claude Code there as usual. Its agents will walk in."),
+    h("ol", {}, h("li", {}, "In your project folder", command("npx agentreins init" + PORT)), h("li", {}, "Start Claude Code", command("claude")), h("li", {}, "Optional: show tokens and cost", command("npx agentreins cost on" + PORT))),
+    h("p", { class: "welcome-foot" }, h("a", { class: "btn", href: "/?demo" }, "Look around a demo office")));
 }
 
 // ---------- teams ----------
+
+const faces = new Map();
+/** A picture of an agent, matching the person in the office. `size` is "head" or "body". */
+function face(s, a, size = "head") {
+  const look = office.lookOf(a, s), grey = a.status === "stopped", ask = a.status === "waiting", key = JSON.stringify([look, grey, size, size === "body" && ask]);
+  if (!faces.has(key)) {
+    const c = document.createElement("canvas"), k = 3, [w, ht, U, by] = size === "head" ? [28, 28, 58, 107] : [72, 84, 41, 80];
+    c.width = w * k; c.height = ht * k;
+    const ctx = c.getContext("2d");
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawPerson(new View(ctx, U, w / 2, by), 0, 0, look, { pose: size === "body" && ask ? "ask" : "stand", facing: "toward", grey });
+    if (faces.size > 300) faces.clear();
+    faces.set(key, c.toDataURL());
+  }
+  return h("img", { src: faces.get(key), alt: "" });
+}
+
 function renderTeams() {
-  const box = $("teams");
-  box.replaceChildren();
-  if (!detail || !detail.sessions.length) {
-    box.append(h("p", { class: "empty" }, "No teams yet. Run ", h("code", {}, "npx agentreins init"), " in a project, then start Claude Code there."));
-    return;
+  const sessions = shown?.sessions ?? [];
+  if (!sessions.length) { render($("teams"), h("p", { class: "quiet" }, "No teams yet.")); return; }
+  const now = shown.now;
+  // newest team first, and nothing moves while you reach for a button
+  const open = sessions.filter((s) => !s.ended).slice(0, 8).sort((a, b) => b.started - a.started), closed = sessions.filter((s) => s.ended);
+  render($("teams"), replay ? null : projectLimits(), open.map((s) => teamBlock(s, now)),
+    closed.length ? h("details", { class: "closed", "data-key": "closed" }, h("summary", {}, `${closed.length} closed ${closed.length === 1 ? "team" : "teams"}`), closed.slice(0, 8).map((s) => teamBlock(s, now))) : null,
+    !replay && !demo && sessions.some((s) => s.source !== "codex") && !sessions.some((s) => s.cost_usd > 0) ? h("div", { class: "note", "data-key": "cost" }, h("p", {}, "To see tokens, cost and budgets here, run this and restart Claude Code:"), command("npx agentreins cost on" + PORT)) : null);
+}
+
+function teamBlock(s, now) {
+  const busy = s.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
+  const agents = [...s.agents].sort((a, b) => Number(b.agent_id === "main") - Number(a.agent_id === "main") || a.started - b.started);
+  const on = agents.filter((a) => a.agent_id === "main" || a.status !== "done"), done = agents.filter((a) => !on.includes(a));
+  return h("section", { class: "team" + (s.ended ? " ended" : ""), "data-key": s.session_id },
+    h("h2", { title: `Team ${s.session_id.slice(0, 8)}` }, teamTitle(s)),
+    h("p", { class: "team-sub" }, s.source === "codex" ? "Codex. " : null, s.ended ? `Closed ${ago(now - s.ended)}` : busy ? `${busy} working, started ${ago(now - s.started)}` : `On a break since ${clock(s.last_seen)}`),
+    replay ? null : moneyRow(s),
+    h("ul", { class: "roster" }, on.map((a) => person(s, a))),
+    done.length ? h("details", { class: "done" }, h("summary", {}, `${done.length} finished`), h("ul", { class: "roster" }, done.map((a) => person(s, a)))) : null,
+    !replay && !s.ended && busy ? h("div", { class: "team-foot" }, s.stop_requested
+      ? [h("span", { class: "pending" }, "Stopping at each agent's next step"), h("button", { type: "button", class: "btn sm", "data-act": "unstop", "data-session": s.session_id }, "Cancel")]
+      : h("button", { type: "button", class: "btn sm danger", "data-act": "stop", "data-session": s.session_id, title: "Every agent in this team stops at its next step" }, icon("stop"), "Stop team")) : null);
+}
+
+function moneyRow(s) {
+  if ((s.ended || s.source === "codex") && !s.cost_usd) return null; // Codex doesn't report what it costs
+  const over = s.budget_usd != null && s.cost_usd >= s.budget_usd, pct = s.budget_usd ? Math.min(100, (s.cost_usd / s.budget_usd) * 100) : over ? 100 : 0;
+  if (budgetFor === s.session_id) {
+    return h("form", { class: "budget-form", "data-form": "budget", "data-session": s.session_id },
+      h("label", {}, "Stop this team at $", h("input", { type: "number", name: "usd", min: "0", step: "any", inputmode: "decimal", value: s.budget_usd ?? "", placeholder: "5.00" })),
+      h("button", { class: "btn sm primary", type: "submit" }, "Set"), h("button", { class: "btn sm", type: "button", "data-act": "budgetCancel" }, "Cancel"),
+      s.budget_usd != null ? h("button", { class: "btn sm link", type: "button", "data-act": "budgetClear", "data-session": s.session_id }, "Remove limit") : null);
   }
-  const order = { waiting: 0, running: 1, stopped: 2, idle: 3, done: 4 };
-  for (const s of detail.sessions.slice(0, 6)) {
-    const active = s.agents.filter((a) => a.status === "running" || a.status === "waiting");
-    const over = s.budget_usd != null && s.cost_usd >= s.budget_usd;
-    const input = h("input", { type: "number", min: "0", step: "0.5", value: s.budget_usd ?? "", placeholder: "No limit", "aria-label": "Budget in US dollars" });
-    const agents = [...s.agents].sort((a, b) => (order[a.status] - order[b.status]) || (a.agent_id === "main" ? -1 : 1));
-    const shown = agents.slice(0, 10);
-    const pct = s.budget_usd ? Math.min(100, (s.cost_usd / s.budget_usd) * 100) : 0;
-    box.append(h("div", { class: "team" + (s.ended ? " closed" : "") },
-      h("div", { class: "team-head" },
-        h("span", { class: "name" }, "Team " + s.session_id.slice(0, 4)),
-        h("span", { class: "meta" }, s.ended ? "Closed" : `${active.length} working`),
-        h("span", { class: "spacer" }),
-        !s.ended && active.length
-          ? (s.stop_requested
-            ? [h("span", { class: "pending" }, "Stopping…"), h("button", { class: "btn sm", onclick: (e) => act(e, "/api/unstop", { session_id: s.session_id }) }, "Cancel")]
-            : h("button", { class: "btn sm danger", title: "Stop every agent in this team at its next step", onclick: (e) => act(e, "/api/stop", { session_id: s.session_id }) }, "Stop all"))
-          : null),
-      h("div", { class: "budget" },
-        h("span", {}, "Spent ", h("span", { class: "spent" }, money(s.cost_usd))),
-        over ? h("span", { class: "pill over" }, "Over budget") : null,
-        h("span", { style: { flex: "1" } }),
-        h("label", {}, "Budget $ ", input),
-        h("button", { class: "btn sm", onclick: (e) => {
-          const v = input.value.trim();
-          act(e, "/api/budget", { session_id: s.session_id, usd: v === "" ? null : Number(v) });
-        } }, "Set"),
-        s.budget_usd ? h("div", { class: "bar" + (over ? " over" : ""), role: "progressbar", "aria-valuenow": Math.round(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", { style: { width: pct + "%" } })) : null),
-      h("ul", { class: "roster" }, shown.map((a) => {
-        const key = s.session_id + ":" + a.agent_id;
-        return h("li", {},
-          h("button", { class: "who", "aria-pressed": selected === key ? "true" : "false", onclick: () => select(key) },
-            h("span", { class: "dot " + a.status }),
-            h("span", { class: "nm" }, roleName(a)),
-            a.agent_id === "main" ? null : h("span", { class: "id" }, a.agent_id.slice(0, 6)),
-            h("span", { class: "st" }, (STATUS[a.status] ?? a.status) + (a.cost_usd ? " · " + money(a.cost_usd) : ""))),
-          (a.status === "running" || a.status === "waiting") && !s.ended
-            ? (a.stop_requested || s.stop_requested
-              ? h("span", { class: "pending", title: "Stops at its next step" }, "Stopping")
-              : h("button", { class: "btn sm danger", "aria-label": "Stop " + roleName(a), onclick: (e) => act(e, "/api/stop", { session_id: s.session_id, agent_id: a.agent_id }) }, "Stop"))
-            : null);
-      })),
-      agents.length > shown.length ? h("p", { class: "hint" }, `And ${agents.length - shown.length} more`) : null));
-  }
-  if (!detail.sessions.some((s) => s.cost_usd > 0)) {
-    box.append(h("div", { class: "note" }, "See tokens, spend and budgets per agent: run ", h("code", {}, "npx agentreins cost on"), " and restart Claude Code."));
-  }
+  return h("div", { class: "money" + (over ? " over" : "") },
+    h("span", {}, h("b", {}, money(s.cost_usd)), s.budget_usd != null ? ` of ${money(s.budget_usd)}` : " spent", over ? ", stopped at the limit" : null),
+    s.ended ? null : h("button", { type: "button", class: "btn sm link", "data-act": "budgetEdit", "data-session": s.session_id }, s.budget_usd != null ? "Change" : "Set a budget"),
+    s.budget_usd != null ? h("div", { class: "meter", role: "progressbar", "aria-label": "Budget spent", "aria-valuenow": Math.round(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })) : null);
 }
 
-// ---------- agent card ----------
-function avatar(a, s) {
-  const c = document.createElement("canvas");
-  const W = 64, H = 76, dpr = window.devicePixelRatio || 1;
-  c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
-  const ctx = c.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawPerson(new View(ctx, 36, W / 2, H - 4), 0, 0, office.lookOf(a, s), { pose: a.status === "waiting" ? "ask" : "stand", facing: "toward", grey: a.status === "stopped" });
-  c.setAttribute("aria-hidden", "true");
-  return c;
+// ---------- limits ----------
+
+/** What every sub-agent on this floor may use, above the teams. */
+function projectLimits() {
+  const l = detail.limits, edit = limitsFor === "project";
+  return h("section", { class: "limits all", "data-key": "limits" },
+    h("div", { class: "limits-head" }, h("span", {}, "Each sub-agent may use"), edit ? null : h("button", { type: "button", class: "btn sm link", "data-act": "limitsEdit", "data-for": "project" }, limitsText(l) ? "Change" : "Set limits")),
+    edit ? limitsForm(l, null) : h("p", {}, h("b", {}, limitsText(l) ?? "No limits")));
+}
+/** One sub-agent's limits, on its card. */
+function agentLimits(s, a, key, active) {
+  if (a.agent_id === "main" || !a.limits) return null;
+  if (limitsFor === key) return h("section", { class: "limits" }, h("h3", {}, "Limits for this agent"), limitsForm({ usd: a.limit_usd, minutes: a.limit_minutes, calls: a.limit_calls }, { s, a }));
+  const rows = LIMITS.filter(({ key: k }) => a.limits[k]);
+  return h("section", { class: "limits" },
+    h("div", { class: "limits-head" }, h("h3", {}, "Limits"), active ? h("button", { type: "button", class: "btn sm link", "data-act": "limitsEdit", "data-for": key }, rows.length ? "Change" : "Set limits") : null),
+    rows.length ? rows.map(({ key: k, label, text, used }) => {
+      const share = a.use[k] / a.limits[k];
+      return h("div", { class: "gauge " + limitTone(share) }, h("span", {}, label), h("b", {}, `${used(a.use[k])} of ${text(a.limits[k])}`), meter(share, label + " used"));
+    }) : h("p", { class: "hint" }, "None. It works until it's done, or you stop it."));
+}
+const meter = (share, label) => h("div", { class: "meter", role: "progressbar", "aria-label": label, "aria-valuenow": Math.min(100, Math.round(share * 100)), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${Math.min(100, share * 100)}%` }));
+/** `one` is the agent being edited, or null for the whole project. Blank means "use the default", 0 means no limit. */
+function limitsForm(l, one) {
+  const free = detail.sessions.every((s) => !s.cost_usd);
+  return h("form", { class: "limits-form", "data-form": "limits", "data-session": one?.s.session_id, "data-id": one?.a.agent_id },
+    LIMITS.map(({ key, label, step, example }) => h("label", {}, label, h("input", { type: "number", name: key, min: "0", step, inputmode: "decimal", value: l[key] ?? "", placeholder: one ? detail.limits[key] || "None" : example }))),
+    h("p", { class: "hint" }, one ? "Leave blank to use the project's limit. 0 means no limit." : "Leave blank for no limit. At 80% it's told to wrap up. At the limit it's told to report, then stopped."),
+    free && !demo ? h("p", { class: "hint" }, "Dollars need cost tracking: npx agentreins cost on") : null,
+    h("div", { class: "row" }, h("button", { class: "btn sm primary", type: "submit" }, "Set"), h("button", { class: "btn sm", type: "button", "data-act": "limitsCancel" }, "Cancel")));
 }
 
-function renderFile() {
-  const box = $("file");
-  box.replaceChildren();
-  const found = findAgent(selected);
-  if (!found) {
-    box.append(h("p", { class: "empty" }, "Click someone in the office, or a name under Teams, to see what they're doing."));
-    return;
-  }
-  const { s, a } = found;
-  const active = (a.status === "running" || a.status === "waiting") && !s.ended;
-  const pending = a.stop_requested || s.stop_requested;
-  const fact = (k, v) => h("div", { class: "fact" }, h("dt", {}, k), h("dd", {}, v));
-  box.append(
-    h("div", { class: "agent-head" },
-      h("div", { class: "avatar" }, avatar(a, s)),
-      h("div", {},
-        h("div", { class: "title" }, roleName(a)),
-        h("div", { class: "sub" }, h("span", { class: "dot " + a.status }), STATUS[a.status] ?? a.status, " · ", a.agent_id === "main" ? "main agent" : a.agent_id.slice(0, 10)),
-        h("div", { class: "sub" }, "Team " + s.session_id.slice(0, 4), a.model ? " · " + a.model : ""))),
-    h("dl", { class: "facts" },
-      fact("Spend", a.cost_usd ? money(a.cost_usd) : "—"),
-      fact("Tool calls", String(a.tool_calls)),
-      fact("Tokens in / out", a.output_tokens ? `${tokens(a.input_tokens)} / ${tokens(a.output_tokens)}` : "—"),
-      fact("Cached", a.cache_read_tokens ? tokens(a.cache_read_tokens) : "—")),
-    h("p", { class: "doing" + (a.status === "waiting" ? " warn" : "") },
-      h("b", {}, a.status === "waiting" ? "Waiting for your OK: " : "Now: "),
-      a.last_tool ? `${a.last_tool} ${a.last_summary ?? ""}` : bubbleText(a)),
-    approvalFor(s, a) ? approvalButtons(approvalFor(s, a), { withReason: false }) : null,
-    h("div", { class: "actions" },
-      active && !pending ? h("button", { class: "btn danger", onclick: (e) => act(e, "/api/stop", { session_id: s.session_id, agent_id: a.agent_id }) }, "Stop " + (a.agent_id === "main" ? "the lead" : "this agent")) : null,
-      active && pending ? [h("span", { class: "pending" }, "Stopping at its next step"), h("button", { class: "btn", onclick: (e) => act(e, "/api/unstop", { session_id: s.session_id, agent_id: a.agent_id }) }, "Cancel")] : null,
-      a.status === "waiting" && !approvalFor(s, a) ? h("span", { class: "hint", style: { margin: "0" } }, "Answer the prompt in your terminal.") : null),
-    wardrobeEditor(a, s),
-  );
+function person(s, a) {
+  const key = keyOf(s, a), share = replay || !(a.status === "running" || a.status === "waiting") ? null : limitShare(a), active = !replay && !s.ended && (a.status === "running" || a.status === "waiting"), stopping = a.stop_requested || s.stop_requested;
+  return h("li", { "data-key": key },
+    h("button", { type: "button", class: "who " + a.status, "data-act": "pick", "data-agent": key, "aria-pressed": String(selected === key) },
+      h("span", { class: "face" }, face(s, a)),
+      h("span", { class: "who-text" },
+        h("span", { class: "who-name" }, h("b", {}, roleName(a)), nameOf(s, a), a.status === "waiting" ? h("em", {}, "needs you") : null),
+        h("span", { class: "who-doing" }, active && stopping ? "Stopping at the next step" : doingNow(a)),
+        share ? h("span", { class: "leash " + limitTone(share), title: `${Math.round(share * 100)}% of its limit used` }, h("i", { style: `width:${Math.min(100, share * 100)}%` })) : null)),
+    active && !stopping ? h("button", { type: "button", class: "stop-one", "data-act": "stop", "data-session": s.session_id, "data-id": a.agent_id, "aria-label": `Stop ${roleName(a)} ${nameOf(s, a) ?? ""}`, title: "Stop at the next step" }, icon("stop")) : null);
 }
 
-function wardrobeEditor(a, s) {
-  const role = roleName(a);
-  const isLead = a.agent_id === "main";
-  const cur = { ...baseLook(isLead ? s.session_id : a.agent_id, isLead), ...(wardrobe[role] ?? {}) };
-  const set = (part, i) => { wardrobe[role] = { ...cur, [part]: i }; saveWardrobe(); };
-  const swatches = (part, colors, extra = []) => h("div", { class: "swatches" },
-    [...extra, ...colors.map((c, i) => [i, c])].map(([i, c]) => h("button", {
-      class: "swatch", style: { background: c }, "aria-label": `${part} ${i + 1}`, "aria-pressed": cur[part] === i ? "true" : "false", onclick: () => set(part, i),
-    })));
-  return h("div", { class: "wardrobe" },
-    h("div", { class: "wardrobe-head" }, h("b", {}, `Look for every ${role}`),
-      wardrobe[role] ? h("button", { class: "btn sm", onclick: () => { delete wardrobe[role]; saveWardrobe(); } }, "Reset") : null),
-    h("div", { class: "wrow" }, h("span", { class: "lbl" }, "Hair"), swatches("hair", HAIRS)),
-    h("div", { class: "wrow" }, h("span", { class: "lbl" }, "Style"), h("div", { class: "seg" }, STYLES.map((st, i) =>
-      h("button", { "aria-pressed": cur.style % STYLES.length === i ? "true" : "false", onclick: () => set("style", i) }, st)))),
-    h("div", { class: "wrow" }, h("span", { class: "lbl" }, "Skin"), swatches("skin", SKINS)),
-    h("div", { class: "wrow" }, h("span", { class: "lbl" }, "Outfit"), swatches("shirt", SHIRTS, isLead ? [[-1, "#273449"]] : [])),
-    h("p", { class: "hint" }, isLead ? "Applies to every team lead. Saved in this browser." : `A uniform for all ${role} agents. Saved in this browser.`));
+// ---------- requests ----------
+
+const settling = new Map(); // request id -> when its buttons start working
+const SETTLE_MS = 500;
+/** Buttons on a card that just appeared or moved wait half a second, so a click meant for one request can't approve another. */
+function setApprovals(next) {
+  const had = new Set(approvals.map((p) => p.id)), have = new Set(next.map((p) => p.id)), at = Date.now() + SETTLE_MS;
+  const removed = approvals.some((p) => !have.has(p.id));
+  for (const id of [...settling.keys()]) if (!have.has(id)) settling.delete(id);
+  for (const p of next) if (removed || !had.has(p.id)) settling.set(p.id, at);
+  if (removed || next.some((p) => !had.has(p.id))) setTimeout(renderAsks, SETTLE_MS + 20);
+  if (notify && document.hidden) for (const p of next) if (!had.has(p.id)) alertFor(p);
+  approvals = next;
+}
+function alertFor(p) {
+  const left = Math.round(p.expires - Date.now() / 1000 - liveOffset);
+  const [title, body] = p.kind === "loop" ? [`${roleName(p)} is going in circles`, `The same ${p.tool} call ${p.times} times in ${p.project}. Answer within ${left}s.`]
+    : [`${roleName(p)} needs your OK`, `${p.tool ?? "A tool"} in ${p.project}. It asks in the terminal in ${left}s.`];
+  const n = new Notification(title, { body, tag: p.id });
+  n.onclick = () => { window.focus(); goFloor(p.project); n.close(); };
 }
 
-// ---------- approvals ----------
-const approvalFor = (s, a) => (detail?.approvals ?? []).find((p) => p.session_id === s.session_id && p.agent_id === a.agent_id);
-
-const reasonDraft = new Map(); // keeps what you typed while the page refreshes
-function approvalButtons(p, { withReason = true } = {}) {
-  const reason = withReason
-    ? h("input", { type: "text", class: "reason", placeholder: "Reason for Claude, if you deny (optional)", "aria-label": "Reason, if you deny", value: reasonDraft.get(p.id) ?? "", oninput: (e) => reasonDraft.set(p.id, e.target.value) })
-    : null;
-  const decide = (choice) => (e) => act(e, "/api/decide", { id: p.id, choice, message: reasonDraft.get(p.id) ?? "" });
-  return h("div", { class: "decide" },
-    h("div", { class: "decide-row" },
-      h("button", { class: "btn approve", onclick: decide("allow") }, "Approve"),
-      p.always ? h("button", { class: "btn", title: "Approve, and add this rule so Claude won't ask again: " + p.always.label, onclick: decide("always") }, "Always allow") : null,
-      h("button", { class: "btn danger", onclick: decide("deny") }, "Deny"),
-      h("button", { class: "btn link", title: "Let Claude Code ask in your terminal instead", onclick: decide("terminal") }, "Answer in terminal")),
-    reason);
-}
-
-let approvalsKey = "";
-function renderApprovals() {
-  const box = $("approvals");
-  const list = detail?.approvals ?? [];
+function renderAsks() {
   // agents waiting on a question that went to the terminal (office closed, or the wait ran out)
-  const held = new Set(list.map((p) => p.session_id + ":" + p.agent_id));
-  const inTerminal = (detail?.sessions ?? []).filter((s) => !s.ended)
-    .flatMap((s) => s.agents.filter((a) => a.status === "waiting" && !held.has(s.session_id + ":" + a.agent_id)).map((a) => ({ s, a })));
-  // only rebuild when the set of requests changes, so typing and focus aren't lost
-  const key = list.map((p) => p.id).join(",") + "|" + inTerminal.map(({ s, a }) => s.session_id + a.agent_id).join(",");
-  if (key === approvalsKey) return;
-  approvalsKey = key;
-  box.replaceChildren();
-  for (const { s, a } of inTerminal) {
-    const age = (detail.now ?? Date.now() / 1000) - a.last_seen;
-    const stale = age > 600;
-    box.append(h("article", { class: "ask-card terminal" },
-      h("div", { class: "ask-head" },
-        h("span", { class: "ask-label" }, stale ? "Probably already answered" : "Answer in your terminal"),
-        h("span", { class: "ask-who" }, `${roleName(a)} · Team ${s.session_id.slice(0, 4)}`),
-        h("span", { class: "ask-time" }, ago(age))),
-      h("p", { class: "ask-what" }, "Wants to use ", h("b", {}, a.last_tool ?? "a tool"), "."),
-      a.last_summary ? h("pre", { class: "ask-detail" }, a.last_summary) : null,
-      h("p", { class: "hint", style: { margin: "0 0 10px" } }, stale
-        ? "This request is old. If you've already answered it, dismiss it."
-        : "This request came in while the office wasn't open, or after the 90-second window, so Claude Code is asking in the terminal where you started it. Approve buttons appear here for requests that arrive while this page is open."),
-      h("div", { class: "decide-row" },
-        h("button", { class: "btn", onclick: (e) => act(e, "/api/dismiss", { session_id: s.session_id, agent_id: a.agent_id }) }, "Dismiss"),
-        h("button", { class: "btn danger", onclick: (e) => act(e, "/api/stop", { session_id: s.session_id, agent_id: a.agent_id }) }, "Stop this agent"))));
-  }
-  if (!list.length) return;
-  for (const p of list) {
-    const s = detail.sessions.find((x) => x.session_id === p.session_id);
-    const a = s?.agents.find((x) => x.agent_id === p.agent_id) ?? { agent_id: p.agent_id, agent_type: p.agent_type };
-    box.append(h("article", { class: "ask-card" },
-      h("div", { class: "ask-head" },
-        h("span", { class: "ask-label" }, "Needs your answer"),
-        h("span", { class: "ask-who" }, `${roleName(a)} · Team ${p.session_id.slice(0, 4)}`),
-        h("span", { class: "ask-time", "data-expires": p.expires }, "")),
-      h("p", { class: "ask-what" }, "Wants to use ", h("b", {}, p.tool ?? "a tool"), p.always ? h("span", { class: "hint", style: { margin: "0 0 0 8px" } }, "Always allow adds: " + p.always.label) : null),
-      h("pre", { class: "ask-detail" }, p.detail || "(no details)"),
-      approvalButtons(p)));
-  }
-  tickApprovals();
+  const held = new Set(approvals.map((p) => p.session_id + ":" + p.agent_id));
+  const inTerminal = (detail?.sessions ?? []).filter((s) => !s.ended).flatMap((s) => s.agents.filter((a) => a.status === "waiting" && !held.has(keyOf(s, a))).map((a) => ({ s, a })));
+  render($("asks"), approvals.map((p) => askCard(p)), inTerminal.map(({ s, a }) => terminalCard(s, a)));
+  tick();
 }
-function tickApprovals() {
-  const now = Date.now() / 1000 + (office.offset || 0);
-  for (const el of document.querySelectorAll("[data-expires]")) {
-    const left = Math.max(0, Math.round(Number(el.dataset.expires) - now));
-    el.textContent = left ? `Asks in the terminal in ${left}s` : "Moving to the terminal…";
-  }
+
+function askCard(p) {
+  const s = detail?.sessions.find((x) => x.session_id === p.session_id), a = s?.agents.find((x) => x.agent_id === p.agent_id) ?? p;
+  const loop = p.kind === "loop", risks = cautions(p.tool, p.detail), wait = (settling.get(p.id) ?? 0) > Date.now();
+  const btn = (choice, cls, text, title) => h("button", { type: "button", class: "btn " + cls, "data-act": "decide", "data-id": p.id, "data-choice": choice, "aria-disabled": wait ? "true" : null, title }, text);
+  return h("article", { class: "ask", "data-key": p.id, tabindex: "-1", "aria-label": loop ? `${roleName(a)} is going in circles` : `${roleName(a)} asks to use ${p.tool ?? "a tool"}` },
+    h("header", {}, s ? h("span", { class: "face" }, face(s, a)) : null,
+      h("div", {}, h("h2", {}, `${roleName(a)} ${s ? nameOf(s, a) ?? "" : ""}`.trim() + (loop ? " is going in circles" : " needs your OK")),
+        h("p", {}, p.project !== project ? h("button", { type: "button", class: "btn link", "data-act": "floor", "data-floor": p.project }, `In ${p.project}`) : s ? teamTitle(s) : p.project))),
+    h("p", { class: "ask-tool" }, loop ? [h("b", {}, `The same ${p.tool} call, ${p.times} times`), ", with no file edited in between:"] : ["Use ", h("b", {}, p.tool ?? "a tool"), " to run or open:"]),
+    h("pre", { tabindex: "0" }, p.detail || "(no details)"),
+    risks.length ? h("ul", { class: "risks", "aria-label": "Worth checking" }, risks.map((r) => h("li", {}, icon("warn"), r))) : null,
+    loop ? h("div", { class: "row" }, btn("deny", "primary", "Try something else"), btn("allow", "", "Carry on"), h("button", { type: "button", class: "btn danger slim", "data-act": "stop", "data-session": p.session_id, "data-id": p.agent_id }, "Stop"))
+      : h("div", { class: "row" }, btn("allow", "primary", "Approve"), btn("deny", "danger", "Deny"), btn("terminal", "link", "Answer in terminal")),
+    h("input", { type: "text", class: "reason", "data-reason": p.id, placeholder: loop ? "What should it try? (optional)" : "If you deny, say why (optional)", "aria-label": loop ? "What it should try instead" : "Reason, if you deny", maxlength: "500" }),
+    p.always ? h("p", { class: "always" }, btn("always", "sm", "Always allow"), h("code", {}, p.always.label)) : null,
+    h("div", { class: "fuse", "data-expires": p.expires, "data-created": p.created, "data-then": loop ? "then it's told to try something else" : "then it asks in your terminal" }, h("i", {}), h("span", {})));
 }
-setInterval(tickApprovals, 1000);
+
+function terminalCard(s, a) {
+  const age = detail.now - a.last_seen, stale = age > 600;
+  return h("article", { class: "ask quiet-ask", "data-key": "t:" + keyOf(s, a), tabindex: "-1" },
+    h("header", {}, h("span", { class: "face" }, face(s, a)),
+      h("div", {}, h("h2", {}, stale ? "Probably answered already" : "Answer this one in your terminal"), h("p", {}, `${roleName(a)} ${nameOf(s, a) ?? ""} asked ${ago(age)}`))),
+    a.last_summary ? h("pre", { tabindex: "0" }, [a.last_tool, a.last_summary].filter(Boolean).join(" ")) : null,
+    h("p", { class: "hint" }, stale ? "If it's been dealt with, dismiss it." : "It came in while this page was closed, or nobody answered here in time."),
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn", "data-act": "dismiss", "data-session": s.session_id, "data-id": a.agent_id }, "Dismiss"),
+      h("button", { type: "button", class: "btn danger", "data-act": "stop", "data-session": s.session_id, "data-id": a.agent_id }, "Stop agent")));
+}
+
+// ---------- the selected agent ----------
+
+const WHAT = {
+  prompt: "Your prompt", agent_start: "Joined", agent_stop: "Finished", tool_call: "Started", tool_result: "Done", tool_error: "Failed", permission: "Asked you", loop: "In circles",
+  stop: "Turn ended", session_end: "Closed", budget: "Budget reached", other: "Event",
+};
+const whatOf = (ev) => (ev.decision === "stop" ? "Stopped" : ev.decision === "advise" ? "Warned" : ev.decision === "deny" && ev.type !== "approval" ? "Refused" : ev.type === "approval" ? (ev.decision === "allow" ? "Approved" : "Denied") : WHAT[ev.type] ?? ev.type);
+const toneOf = (ev) => (ev.decision === "stop" || ev.decision === "deny" || ev.type === "tool_error" || ev.type === "budget" ? "bad" : ev.type === "permission" || ev.type === "loop" || ev.decision === "advise" ? "wait" : ev.type === "approval" || ev.type === "prompt" || ev.type === "agent_start" ? "good" : "");
+
+function renderCard() {
+  const found = find(shown, selected);
+  if (!found) { render($("card")); return; }
+  const { s, a, key } = found, active = !replay && !s.ended && (a.status === "running" || a.status === "waiting"), stopping = a.stop_requested || s.stop_requested;
+  const fact = (k, v) => h("div", {}, h("dt", {}, k), h("dd", {}, v));
+  const steps = shown.events.filter((e) => e.session_id === s.session_id && e.agent_id === a.agent_id && e.type !== "tool_result").slice(0, 12);
+  const full = [a.last_tool, a.last_summary].filter(Boolean).join("  ");
+  render($("card"), h("article", { class: "agent", "data-key": key },
+    h("header", {}, h("span", { class: "portrait" }, face(s, a, "body")),
+      h("div", {}, h("h2", {}, [nameOf(s, a), roleName(a)].filter(Boolean).join(", ")), h("p", { class: "status " + a.status }, STATUS[a.status] ?? a.status), h("p", {}, a.agent_id === "main" ? teamTitle(s) : `Sub-agent ${a.agent_id.slice(0, 8)}`)),
+      h("button", { type: "button", class: "tool", "data-act": "closeCard", "aria-label": "Close" }, icon("close"))),
+    a.status === "running" || a.status === "waiting" ? h("p", { class: "now" }, h("b", {}, a.status !== "waiting" ? "Now" : a.last_type === "loop" ? "Going in circles" : "Waiting for you"), h("code", {}, full || doing(a))) : null,
+    h("dl", {}, fact("Tool calls", a.tool_calls), replay ? null : [fact("Spent", a.cost_usd ? money(a.cost_usd) : "Not tracked"), a.output_tokens ? [fact("Tokens in", tokens(a.input_tokens)), fact("Tokens out", tokens(a.output_tokens)), fact("From cache", tokens(a.cache_read_tokens))] : null, a.model ? fact("Model", a.model) : null],
+      fact(active ? "Here for" : "Was here", lasted((active ? shown.now : a.last_seen) - a.started))),
+    replay ? null : agentLimits(s, a, key, active),
+    active ? h("div", { class: "row" }, stopping
+      ? [h("span", { class: "pending" }, "Stopping at the next step"), h("button", { type: "button", class: "btn", "data-act": "unstop", "data-session": s.session_id, "data-id": s.stop_requested ? null : a.agent_id }, "Cancel")]
+      : h("button", { type: "button", class: "btn danger", "data-act": "stop", "data-session": s.session_id, "data-id": a.agent_id }, icon("stop"), a.agent_id === "main" ? "Stop the lead" : "Stop this agent")) : null,
+    replay ? h("p", { class: "hint" }, "This is how things were. Go back to live to stop anyone.") : null,
+    steps.length ? [h("h3", {}, "Recent steps"), h("ol", { class: "steps" }, steps.map((e) => h("li", { class: toneOf(e), "data-key": "e" + e.id },
+      h("button", { type: "button", "data-act": "replayFrom", "data-ts": e.ts, title: "Replay from here" }, clock(e.ts)), h("span", {}, e.type === "tool_call" && !e.decision ? e.tool : whatOf(e)), h("code", { title: e.summary }, (e.type !== "approval" && e.reason) || e.summary || ""))))] : null,
+    h("details", { class: "looks" }, h("summary", {}, `Change how ${roleName(a) === "Lead" ? "leads look" : `${roleName(a)} agents look`}`), wardrobeEditor(s, a))));
+}
+
+function wardrobeEditor(s, a) {
+  const role = roleName(a), isLead = a.agent_id === "main", cur = { ...baseLook(isLead ? s.session_id : a.agent_id, isLead), ...(wardrobe[role] ?? {}) };
+  const set = (part, i) => ({ type: "button", "data-act": "look", "data-part": part, "data-i": i, "data-role": role, "data-agent": keyOf(s, a) });
+  const swatches = (part, colors, extra = []) => h("div", { class: "swatches" }, [...extra, ...colors.map((c, i) => [i, c])].map(([i, c]) =>
+    h("button", { ...set(part, i), class: "swatch", style: `background:${c}`, "aria-label": `${part} ${i + 1}`, "aria-pressed": String(cur[part] === i) })));
+  return h("div", { class: "wardrobe" },
+    h("span", {}, "Hair"), swatches("hair", HAIRS),
+    h("span", {}, "Style"), h("div", { class: "seg" }, STYLES.map((st, i) => h("button", { ...set("style", i), "aria-pressed": String(cur.style % STYLES.length === i) }, st[0].toUpperCase() + st.slice(1)))),
+    h("span", {}, "Skin"), swatches("skin", SKINS),
+    h("span", {}, "Outfit"), swatches("shirt", SHIRTS, isLead ? [[-1, "#2e3a33"]] : []),
+    h("p", { class: "hint" }, "Saved in this browser. ", wardrobe[role] ? h("button", { type: "button", class: "btn link sm", "data-act": "lookReset", "data-role": role }, "Reset") : null));
+}
+function saveWardrobe() { save("wardrobe", wardrobe); office.setWardrobe(wardrobe); renderTeams(); renderAsks(); renderCard(); }
 
 // ---------- staff (custom sub-agents) ----------
-let staff = null, staffFor = undefined;
-let hiring = false;
+
+let staff = null, staffFor, hiring = false, hired = null;
 async function loadStaff() {
   staffFor = project;
   staff = project ? await api("/api/agents?project=" + encodeURIComponent(project)) : null;
-  if (!hiring) renderStaff();
+  renderStaff();
 }
-$("hireBtn").addEventListener("click", () => { hiring = !hiring; renderStaff(); });
-
 function renderStaff() {
   const box = $("staff");
-  box.replaceChildren();
-  $("hireBtn").textContent = hiring ? "Cancel" : "Hire an agent";
-  if (!staff) { box.append(h("p", { class: "empty" }, "Pick a project first.")); return; }
-  if (hiring) { box.append(hireForm()); return; }
+  if (!staff) { render(box, h("p", { class: "quiet" }, "Connect a project first.")); return; }
+  if (hiring) { render(box, hireForm()); return; }
   const all = [...staff.project, ...staff.personal];
-  if (!all.length) {
-    box.append(h("p", { class: "empty" }, "No custom agents yet. Hire one, and Claude will hand it work that fits its job."));
-    return;
-  }
-  box.append(h("ul", { class: "staff" }, all.map((d) => h("li", {},
-    h("div", { class: "staff-top" }, h("b", {}, d.name), h("span", { class: "tag" }, d.scope === "project" ? "This project" : "All projects"), d.model ? h("span", { class: "tag" }, d.model) : null),
-    h("p", {}, d.description),
-    d.tools ? h("p", { class: "hint", style: { margin: "2px 0 0" } }, "Tools: " + d.tools) : null))));
+  render(box,
+    h("div", { class: "staff-head" }, h("p", {}, "Custom agents Claude can call on."), h("button", { type: "button", class: "btn sm primary", "data-act": "hire" }, "Hire an agent")),
+    hired ? h("p", { class: "note" }, `Hired ${hired.name}. Saved to ${hired.file}. Claude uses it when a task fits, or when you ask for it by name.`) : null,
+    all.length ? h("ul", { class: "staff" }, all.map((d) => h("li", {}, h("h2", {}, d.name), h("p", {}, d.description),
+      h("p", { class: "hint" }, [d.scope === "project" ? "This project" : "All your projects", d.model, d.tools].filter(Boolean).join(" · ")))))
+      : h("p", { class: "quiet" }, "Nobody yet. Hire one, and Claude hands it work that fits its job."));
+}
+function hireForm() {
+  const defaults = new Set(["Read", "Grep", "Glob"]);
+  const field = (label, el, help) => h("label", { class: "field" }, h("span", {}, label), el, help ? h("small", {}, help) : null);
+  return h("form", { class: "hire", "data-form": "hire", "data-key": "hire" },
+    h("h2", {}, "Hire an agent"),
+    field("Name", h("input", { name: "name", type: "text", placeholder: "test-writer", required: true, maxlength: "48", autocomplete: "off" }), "Lowercase letters, numbers and dashes"),
+    field("Job", h("textarea", { name: "description", rows: "2", placeholder: "Writes and fixes unit tests. Use when code changes need tests.", maxlength: "400", required: true }), "When should Claude hand work to it?"),
+    field("Instructions", h("textarea", { name: "prompt", rows: "5", placeholder: "You write focused unit tests that match the project's style. Run them and fix failures before you finish.", maxlength: "8000", required: true })),
+    h("fieldset", {}, h("legend", {}, "Tools it may use"), h("div", { class: "chips" }, staff.tools.map((t) => h("label", { class: "chip" }, h("input", { type: "checkbox", name: "tools", value: t, checked: defaults.has(t) }), t)))),
+    field("Model", h("select", { name: "model" }, staff.models.map((m) => h("option", { value: m }, m === "inherit" ? "Same as the lead" : m[0].toUpperCase() + m.slice(1))))),
+    h("p", { class: "form-error", role: "alert" }),
+    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Hire"), h("button", { class: "btn", type: "button", "data-act": "hireCancel" }, "Cancel")),
+    staff.projectDir ? h("p", { class: "hint" }, `Saved in ${staff.projectDir}/.claude/agents/`) : null);
 }
 
-function hireForm() {
-  const err = h("p", { class: "form-error", role: "alert" });
-  const name = h("input", { type: "text", placeholder: "test-writer", required: true, maxlength: "48", autocomplete: "off" });
-  const desc = h("textarea", { rows: "2", placeholder: "Writes and fixes unit tests. Use when code changes need tests.", maxlength: "400" });
-  const prompt = h("textarea", { rows: "5", placeholder: "You write focused unit tests that match the project's style. Run them and fix failures before you finish.", maxlength: "8000" });
-  const model = h("select", {}, staff.models.map((m) => h("option", { value: m }, m === "inherit" ? "Same as the lead" : m[0].toUpperCase() + m.slice(1))));
-  const defaults = new Set(["Read", "Grep", "Glob"]);
-  const tools = staff.tools.map((t) => h("label", { class: "chip" }, h("input", { type: "checkbox", value: t, checked: defaults.has(t) }), t));
-  const field = (label, el, help) => h("label", { class: "field" }, h("span", {}, label), el, help ? h("small", {}, help) : null);
-  const submit = async (e) => {
-    e.preventDefault();
-    err.textContent = "";
-    const body = {
-      project, name: name.value.trim(), description: desc.value.trim(), prompt: prompt.value.trim(), model: model.value,
-      tools: tools.map((l) => l.querySelector("input")).filter((i) => i.checked).map((i) => i.value),
-    };
-    if (!body.name) { err.textContent = "Give the agent a name."; name.focus(); return; }
+// ---------- timeline, replay and log ----------
+
+const RANGES = [[300, "5 min"], [900, "15 min"], [3600, "1 hour"], [0, "All"]];
+function windowNow() {
+  const now = serverNow(), first = history[0]?.ts ?? now - 60, span = Math.max(60, now - first + 5);
+  return { t0: now - (range ? Math.min(range, span) : span), t1: now };
+}
+function renderTimeline() {
+  const { t0, t1 } = replay ?? windowNow();
+  timeline.set({ lanes: lanesOf(history, serverNow()), t0, t1, at: replay?.at ?? null, selected, names, titles: new Map((detail?.sessions ?? []).map((s) => [s.session_id, teamTitle(s)])) });
+  render($("range"), RANGES.map(([sec, text]) => h("button", { type: "button", "data-act": "range", "data-sec": sec, "aria-pressed": String(range === sec) }, text)));
+  render($("transport"),
+    h("button", { type: "button", class: "btn sm play", "data-act": "play", disabled: !history.length }, icon(replay?.playing ? "pause" : "play"), replay?.playing ? "Pause" : replay ? "Play" : "Replay"),
+    replay ? [h("button", { type: "button", class: "btn sm", "data-act": "speed", "aria-label": `Speed ${speed} times. Change speed` }, speed + "×"), h("output", {}, clock(replay.at)), h("button", { type: "button", class: "btn sm primary", "data-act": "live" }, "Back to live")] : null);
+}
+function seek(ts) {
+  if (!history.length) return;
+  const frame = replay ?? { ...windowNow(), playing: false };
+  replay = { ...frame, at: Math.max(frame.t0, Math.min(frame.t1, ts)) };
+  renderAll({ teleport: true });
+}
+function goLive() {
+  if (!replay) return;
+  replay = null;
+  renderAll({ teleport: true });
+}
+let lastStep = 0;
+setInterval(() => {
+  const now = performance.now(), dt = Math.min(0.5, (now - lastStep) / 1000);
+  lastStep = now;
+  if (!replay?.playing) return;
+  replay.at += dt * speed;
+  const next = history.find((e) => e.ts > replay.at);
+  if (next && next.ts - replay.at > 12) replay.at = next.ts - 1; // nothing happened for a while: skip ahead
+  if (!next || replay.at >= replay.t1) { goLive(); return; }
+  renderAll();
+}, 120);
+
+function renderLog() {
+  const q = $("logFind").value.trim().toLowerCase();
+  const rows = (shown?.events ?? []).map((ev) => ({ ev, who: ev.agent_id === "main" ? "Lead" : `${roleName(ev)} ${names.get(ev.session_id + ":" + ev.agent_id) ?? ""}`, what: whatOf(ev), text: [ev.tool, ev.summary, ev.reason].filter(Boolean).join("  ") }))
+    .filter((r) => !q || `${r.who} ${r.what} ${r.text}`.toLowerCase().includes(q)).slice(0, 300);
+  render($("logRows"), rows.length ? rows.map(({ ev, who, what, text }) => h("tr", { "data-key": "l" + ev.id },
+    h("td", {}, h("button", { type: "button", "data-act": "replayFrom", "data-ts": ev.ts, title: "Replay from here" }, clock(ev.ts))), h("td", {}, who), h("td", { class: toneOf(ev) }, what), h("td", {}, text)))
+    : h("tr", {}, h("td", { colspan: "4", class: "quiet" }, q ? "Nothing matches that filter." : "No activity yet.")));
+}
+
+// ---------- layout ----------
+
+/** Open the right-hand panel only when it has something in it, and tell the office what's covered. */
+function layoutPanels() {
+  const open = $("asks").childElementCount > 0 || $("card").childElementCount > 0;
+  $("right").hidden = !open;
+  const l = wide.matches ? $("left").offsetWidth : 0, r = wide.matches && open ? $("right").offsetWidth : 0;
+  if (office.inset.l !== l || office.inset.r !== r) office.setInset({ l, r });
+  $("stage").style.setProperty("--l", l + "px"); $("stage").style.setProperty("--r", r + "px");
+}
+wide.addEventListener("change", layoutPanels);
+
+function setTab(attr, group, name) {
+  for (const b of document.querySelectorAll(`[role=tab][data-${attr}]`)) b.setAttribute("aria-selected", String(b.dataset[attr] === name));
+  for (const id of group) $(id).hidden = id !== name;
+}
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  office.setTheme(theme);
+  if (detail || !project) { renderBar(); renderTimeline(); }
+}
+
+// ---------- actions ----------
+
+const ACTIONS = {
+  floor: (el) => goFloor(el.dataset.floor),
+  pick: (el) => select(el.dataset.agent),
+  closeCard: () => select(null),
+  stop: (el) => act(el, "/api/stop", { session_id: el.dataset.session, agent_id: el.dataset.id }),
+  unstop: (el) => act(el, "/api/unstop", { session_id: el.dataset.session, agent_id: el.dataset.id }),
+  dismiss: (el) => act(el, "/api/dismiss", { session_id: el.dataset.session, agent_id: el.dataset.id }),
+  decide: (el) => {
+    if ((settling.get(el.dataset.id) ?? 0) > Date.now()) return;
+    act(el, "/api/decide", { id: el.dataset.id, choice: el.dataset.choice, message: document.querySelector(`[data-reason="${CSS.escape(el.dataset.id)}"]`)?.value ?? "" });
+  },
+  budgetEdit: (el) => { budgetFor = el.dataset.session; renderTeams(); document.querySelector("[data-form=budget] input")?.select(); },
+  budgetCancel: () => { budgetFor = null; renderTeams(); },
+  limitsEdit: (el) => { limitsFor = el.dataset.for; renderTeams(); renderCard(); document.querySelector("[data-form=limits] input")?.focus(); },
+  limitsCancel: () => { limitsFor = null; renderTeams(); renderCard(); },
+  budgetClear: (el) => { budgetFor = null; act(el, "/api/budget", { session_id: el.dataset.session, usd: null }); },
+  tab: (el) => { tab = el.dataset.tab; setTab("tab", ["teams", "staff"], tab); },
+  view: (el) => { view = el.dataset.view; setTab("view", ["timeline", "log"], view); $("dock").classList.remove("folded"); fold(false); $("logFind").hidden = view !== "log"; $("keys").hidden = $("range").hidden = view === "log"; renderAll(); },
+  fold: () => fold(!$("dock").classList.contains("folded")),
+  theme: () => { const t = document.documentElement.dataset.theme === "night" ? "day" : "night"; save("theme", t); setTheme(t); },
+  notify: async () => {
+    if (notify) notify = false;
+    else if (!globalThis.Notification) return toast("This browser can't show desktop alerts.");
+    else if ((await Notification.requestPermission()) !== "granted") return toast("Desktop alerts are blocked for this page. Allow them in your browser's site settings.");
+    else notify = true;
+    save("notify", notify); renderBar();
+  },
+  zoomIn: () => office.zoomAt(1.3), zoomOut: () => office.zoomAt(1 / 1.3), zoomFit: () => office.fit(),
+  play: () => {
+    if (replay) replay.playing = !replay.playing;
+    else {
+      const w = windowNow(), first = history.find((e) => e.ts >= w.t0); // replay what the timeline shows
+      if (!first) return;
+      replay = { ...w, at: first.ts, playing: true };
+    }
+    renderAll({ teleport: true });
+  },
+  speed: () => { speed = { 1: 8, 8: 30, 30: 1 }[speed]; renderTimeline(); },
+  live: goLive,
+  range: (el) => { range = Number(el.dataset.sec); if (replay) { const w = windowNow(); replay = { ...replay, t0: Math.min(w.t0, replay.at), t1: w.t1 }; } renderTimeline(); },
+  replayFrom: (el) => { const ts = Number(el.dataset.ts), w = windowNow(); replay = { t0: Math.min(w.t0, ts - 5), t1: w.t1, at: ts, playing: false }; renderAll({ teleport: true }); },
+  look: (el) => { const { role, part, i, agent } = el.dataset, f = find(shown, agent); if (!f) return; const lead = f.a.agent_id === "main"; wardrobe[role] = { ...baseLook(lead ? f.s.session_id : f.a.agent_id, lead), ...wardrobe[role], [part]: Number(i) }; saveWardrobe(); },
+  lookReset: (el) => { delete wardrobe[el.dataset.role]; saveWardrobe(); },
+  hire: () => { hiring = true; hired = null; renderStaff(); document.querySelector("[data-form=hire] input")?.focus(); },
+  hireCancel: () => { hiring = false; renderStaff(); },
+  copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.classList.add("ok"); setTimeout(() => el.classList.remove("ok"), 1500); } catch { toast("Copying was blocked. Select the command and copy it instead."); } },
+};
+function fold(on) {
+  $("dock").classList.toggle("folded", on);
+  $("foldBtn").setAttribute("aria-expanded", String(!on));
+  $("foldBtn").setAttribute("aria-label", on ? "Show the timeline" : "Hide the timeline");
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest?.("[data-act]");
+  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el, e);
+});
+document.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, data = new FormData(form);
+  if (form.dataset.form === "budget") {
+    const v = String(data.get("usd")).trim();
+    budgetFor = null;
+    act(e.submitter ?? form, "/api/budget", { session_id: form.dataset.session, usd: v === "" ? null : Number(v) });
+  } else if (form.dataset.form === "limits") {
+    const { session, id } = form.dataset, l = Object.fromEntries(LIMITS.map(({ key }) => { const v = String(data.get(key)).trim(); return [key, v === "" ? null : Number(v)]; }));
+    limitsFor = null;
+    act(e.submitter ?? form, "/api/limits", session ? { session_id: session, agent_id: id, ...l } : { project, ...l });
+  } else if (form.dataset.form === "hire") {
+    const text = (k) => String(data.get(k) ?? "").trim();
     try {
-      const r = await api("/api/agents", body);
+      hired = await api("/api/agents", { project, name: text("name"), description: text("description"), prompt: text("prompt"), model: text("model"), tools: data.getAll("tools") });
       hiring = false;
       await loadStaff();
-      $("staff").prepend(h("p", { class: "note" }, `Hired ${r.name}. Saved to ${r.file}. Claude will use it when a task fits, or ask "use the ${r.name} agent to …".`));
-    } catch (ex) { err.textContent = ex.message; }
-  };
-  return h("form", { class: "hire", onsubmit: submit },
-    field("Name", name, "Lowercase letters, numbers and dashes."),
-    field("Job description", desc, "When should Claude hand work to this agent?"),
-    h("div", { class: "field" }, h("span", {}, "Tools it may use"), h("div", { class: "chips" }, tools)),
-    field("Model", model),
-    field("Instructions", prompt, "How it should do the job."),
-    err,
-    h("div", { class: "actions" }, h("button", { class: "btn approve", type: "submit" }, "Hire"), h("span", { class: "hint", style: { margin: "0" } }, staff.projectDir ? "Saved in " + staff.projectDir + "/.claude/agents/" : "")));
-}
-
-// ---------- activity ----------
-const WHAT = {
-  prompt: ["Prompt", "start"], agent_start: ["Joined", "start"], agent_stop: ["Finished", ""], tool_call: ["Tool", ""], tool_result: ["Result", ""],
-  tool_error: ["Error", "stop"], permission: ["Asks OK", "wait"], approval: ["Answered", "start"], stop: ["Turn ended", ""], session_end: ["Closed", ""], budget: ["Budget", "stop"], other: ["Event", ""],
-};
-function renderLog() {
-  const body = $("log");
-  body.replaceChildren();
-  const events = detail?.events ?? [];
-  const fresh = seenEvents.size > 0;
-  for (const ev of events) {
-    const [label, cls] = ev.decision === "stop" ? ["Stopped", "stop"]
-      : ev.type === "approval" ? (ev.decision === "allow" ? ["Approved", "start"] : ["Denied", "stop"])
-      : WHAT[ev.type] ?? [ev.type, ""];
-    body.append(h("tr", { class: fresh && !seenEvents.has(ev.id) ? "new" : null },
-      h("td", { class: "t" }, time(ev.ts)),
-      h("td", { class: "who-c" }, ev.agent_id === "main" ? "Lead" : roleName(ev)),
-      h("td", {}, h("span", { class: "tag " + cls }, label)),
-      h("td", { class: "d" }, [ev.tool, ev.summary, ev.reason].filter(Boolean).join(" · "))));
+    } catch (err) { form.querySelector(".form-error").textContent = err.message; }
   }
-  for (const ev of events) seenEvents.add(ev.id);
-  if (!events.length) body.append(h("tr", {}, h("td", { colspan: "4", class: "t" }, "No activity yet")));
-}
-
-function updateTitle() {
-  const waiting = projects.reduce((n, p) => n + (p.waiting_agents || 0), 0);
-  document.title = (waiting ? `(${waiting}) ` : "") + "agentreins" + (project ? " · " + project : "");
-}
+});
+document.addEventListener("pointerover", (e) => { const who = e.target.closest?.(".who, .lane"); if (who) office.setHover(who.dataset.agent); });
+document.addEventListener("pointerout", (e) => { if (e.target.closest?.(".who, .lane")) office.setHover(null); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (budgetFor) ACTIONS.budgetCancel(); else if (limitsFor) ACTIONS.limitsCancel(); else if (replay) goLive(); else if (selected) select(null); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.nodeName)) return;
+  if (e.key === "n") { // the next request; Tab then reaches its buttons
+    const cards = [...document.querySelectorAll(".ask")], i = cards.indexOf(document.activeElement?.closest?.(".ask"));
+    cards[(i + 1) % cards.length]?.focus();
+  } else if (e.key === " " && replay && e.target === document.body) { e.preventDefault(); ACTIONS.play(); }
+});
+$("logFind").addEventListener("input", renderLog);
 
 // ---------- live updates ----------
+
 let timer = null;
+/** Refresh a moment from now. Busy teams send dozens of events a second; one refresh covers all of them. */
 function refreshSoon() {
-  clearTimeout(timer);
-  timer = setTimeout(() => loadProjects().then(loadDetail).catch(console.error), 150);
+  timer ??= setTimeout(() => { timer = null; loadAll().catch(fail); }, document.hidden ? 1000 : 200);
 }
 function connect() {
-  const conn = $("conn");
+  const conn = $("conn"), set = (text, on) => { conn.textContent = text; conn.classList.toggle("on", on); };
+  if (demo) { set("Demo", true); return; }
   const es = new EventSource("/stream");
-  es.onopen = () => { conn.textContent = "Live"; conn.classList.add("live"); refreshSoon(); };
-  es.onerror = () => { conn.textContent = "Reconnecting"; conn.classList.remove("live"); };
+  es.onopen = () => { set("Live", true); history = []; refreshSoon(); }; // the office may have been restarted: start over
+  es.onerror = () => set("Reconnecting", false);
   es.onmessage = (m) => {
     try { if (JSON.parse(m.data).kind === "agents") staffFor = undefined; } catch { /* ignore */ }
     refreshSoon();
   };
 }
+window.addEventListener("hashchange", () => { const name = decodeURIComponent(location.hash.slice(1)); if (name) goFloor(name); });
 
-window.addEventListener("hashchange", () => {
-  const name = decodeURIComponent(location.hash.slice(1));
-  if (name) goFloor(name);
-});
-const tick = () => { $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
-tick(); setInterval(tick, 10000);
-// people walk home on a timer even when nothing new happens
-setInterval(() => { if (detail) office.relayout(); }, 15000);
+/** Once a second: countdowns, and the timeline's right edge. */
+function tick() {
+  const now = serverNow();
+  for (const el of document.querySelectorAll("[data-expires]")) {
+    const end = Number(el.dataset.expires), left = Math.max(0, Math.round(end - now));
+    el.firstElementChild.style.width = Math.max(0, Math.min(100, ((end - now) / (end - Number(el.dataset.created))) * 100)) + "%";
+    el.lastElementChild.textContent = left ? `${left}s left, ${el.dataset.then}` : "Time's up";
+  }
+}
+setInterval(() => { tick(); if (!replay && !document.hidden && detail && view === "timeline") renderTimeline(); }, 1000);
+// people go home on a timer even when nothing new happens
+setInterval(() => { if (detail && !replay) { office.relayout(); renderTeams(); renderWelcome(); } }, 15000);
 
-loadProjects().then(loadDetail).catch(console.error);
+render($("foldBtn"), icon("down"));
+setTheme(document.documentElement.dataset.theme);
+layoutPanels();
+loadAll().catch(fail);
 connect();

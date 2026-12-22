@@ -1,0 +1,10 @@
+{
+  "name": "agentreins",
+  "version": "0.1.0",
+  "description": "Connects every project to the agentreins office on this computer. Open it with: npx agentreins",
+  "author": { "name": "hoysengleang" },
+  "homepage": "https://github.com/hoysengleang/agentreins",
+  "repository": "https://github.com/hoysengleang/agentreins",
+  "license": "MIT",
+  "keywords": ["sub-agents", "limits", "budget", "observability", "hooks"]
+}

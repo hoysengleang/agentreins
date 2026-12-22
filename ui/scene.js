@@ -1,5 +1,7 @@
 // Isometric drawing kit for the office: projection, shaded boxes, furniture and people.
 // World units are metres: x runs to the right-down, y to the left-down, z is height.
+// Everything is drawn in daylight colors; drawNight() darkens the finished picture around its lights.
+import { hash } from "./labels.js";
 
 const C30 = Math.cos(Math.PI / 6);
 const S30 = 0.5;
@@ -47,6 +49,14 @@ export function floorEllipse(V, x, y, rx, fill, stroke, lw = 2) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
 }
 
+/** Part of a ring on the floor, clockwise from the back: share 0.25 is a quarter. */
+export function floorArc(V, x, y, rx, share, stroke, lw) {
+  const [sx, sy] = V.P(x, y, 0), ctx = V.ctx, from = -Math.PI / 2;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, rx * V.U * C30 * 1.15, rx * V.U * S30 * 1.15, 0, from, from + Math.PI * 2 * Math.min(1, share));
+  ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.lineCap = "butt"; ctx.stroke();
+}
+
 function rrect(ctx, x, y, w, h, r) {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
@@ -62,9 +72,9 @@ export { rrect };
 // ---------- palette ----------
 
 export const COLORS = {
-  floor: "#ece3d3", floorLine: "#e1d6c2", wallL: "#f2ece0", wallR: "#e6ddcd", wallTop: "#f8f4eb", trim: "#c9bca4",
+  floor: "#ece3d3", floorLine: "#e1d6c2", wallL: "#f1f1e8", wallR: "#e1e4d9", wallTop: "#fbfbf5", trim: "#b9bba8",
   wood: "#d2ab7c", woodDark: "#ad8558", metal: "#3f3a34", chair: "#3d3a36", glass: "rgba(196,218,200,0.22)",
-  glassEdge: "rgba(110,130,112,0.55)", rug: "#dfe4d4", rugEdge: "#c7d0b9", lounge: "#d4bd98", loungeLine: "#c6ad86",
+  glassEdge: "rgba(110,130,112,0.55)", rug: "#c9d6c3", rugEdge: "#a9bba3", lounge: "#d4bd98", loungeLine: "#c6ad86",
   plant: "#3b7a4c", plantLight: "#62a06b", pot: "#e9e2d4", terracotta: "#b8643f", sofa: "#5e7360", sofaLight: "#71876f",
   ink: "#2a2520", running: "#3f8f5a", waiting: "#c8902e", stopped: "#b5543c", idle: "#a39a8b", done: "#557a8c",
 };
@@ -75,12 +85,6 @@ export const SHIRTS = ["#557a8c", "#2f5d46", "#c08a3a", "#b0503a", "#6f8150", "#
 export const STYLES = ["short", "long", "bun", "cap"];
 const PANTS = ["#3e4a5c", "#2e2b27", "#5a5246", "#3f3a36", "#2f3f4a", "#4a5240"];
 const CAPS = ["#b0503a", "#2f5d46", "#c08a3a", "#3e4a5c", "#2a2520"];
-
-function hash(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
 
 /** The look picked from an id, before any wardrobe choices: indexes into the lists above. */
 export function baseLook(id, isLead) {
@@ -336,35 +340,60 @@ export function drawCoffeeMachine(V, x, y, t) {
   V.ctx.beginPath(); V.ctx.arc(lx, ly, 0.035 * V.U, 0, Math.PI * 2); V.ctx.fill();
 }
 
-/** A wall-mounted screen on the back (y = 0) wall. When someone is on break it plays music bars. */
-export function drawWallTV(V, x, w, t, on) {
-  const y = 0.02, z = 1.1, h = 0.75;
-  poly(V.ctx, [V.P(x, y, z), V.P(x + w, y, z), V.P(x + w, y, z + h), V.P(x, y, z + h)], "#1b1f27");
-  if (on) {
-    const cols = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#ec4899"];
-    for (let i = 0; i < 6; i++) {
-      const bh = 0.15 + 0.4 * (Math.sin(t * 5 + i * 1.3) + 1) / 2;
-      const bx = x + 0.12 + i * (w - 0.24) / 6;
-      poly(V.ctx, [V.P(bx, y, z + 0.1), V.P(bx + 0.1, y, z + 0.1), V.P(bx + 0.1, y, z + 0.1 + bh), V.P(bx, y, z + 0.1 + bh)], cols[i]);
-    }
-  }
+/** A wall-mounted screen on the back (y = 0) wall: tool calls over the last few minutes, one bar per value (0 to 1). */
+export function drawWallTV(V, x, w, bars) {
+  const y = 0.02, z = 1.05, h = 0.85;
+  poly(V.ctx, [V.P(x - 0.04, y, z - 0.04), V.P(x + w + 0.04, y, z - 0.04), V.P(x + w + 0.04, y, z + h + 0.04), V.P(x - 0.04, y, z + h + 0.04)], "#2b322d");
+  poly(V.ctx, [V.P(x, y, z), V.P(x + w, y, z), V.P(x + w, y, z + h), V.P(x, y, z + h)], "#12201a");
+  const step = (w - 0.2) / bars.length;
+  bars.forEach((v, i) => {
+    const bx = x + 0.1 + i * step, bh = 0.03 + v * (h - 0.25);
+    poly(V.ctx, [V.P(bx, y, z + 0.1), V.P(bx + step * 0.68, y, z + 0.1), V.P(bx + step * 0.68, y, z + 0.1 + bh), V.P(bx, y, z + 0.1 + bh)], i === bars.length - 1 ? "#f0bf62" : "#7cc79c");
+  });
+}
+
+/** A round clock on the left (x = 0) wall, showing `date`. */
+export function drawWallClock(V, y, z, date) {
+  const ctx = V.ctx, U = V.U, [sx, sy] = V.P(0.02, y, z), r = 0.27;
+  ctx.save();
+  // the wall's own axes: right on the clock face runs towards the back corner (-y), up is up
+  ctx.transform(C30 * U, -S30 * U, 0, U, sx, sy);
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fillStyle = "#fdfcf6"; ctx.fill();
+  ctx.lineWidth = 0.045; ctx.strokeStyle = "#6b4a2e"; ctx.stroke();
+  const hand = (turn, len, w, color) => {
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.sin(turn * Math.PI * 2) * len, -Math.cos(turn * Math.PI * 2) * len);
+    ctx.lineWidth = w; ctx.strokeStyle = color; ctx.lineCap = "round"; ctx.stroke();
+  };
+  const m = date.getMinutes() + date.getSeconds() / 60, h = (date.getHours() % 12) + m / 60;
+  hand(h / 12, 0.13, 0.035, "#24302a");
+  hand(m / 60, 0.2, 0.024, "#24302a");
+  hand(date.getSeconds() / 60, 0.21, 0.01, "#b5543c");
+  ctx.restore();
 }
 
 export function drawWindow(V, x, w, sky) {
-  const y = 0.01, z0 = 0.9, z1 = 2.35;
-  poly(V.ctx, [V.P(x - 0.05, y, z0 - 0.05), V.P(x + w + 0.05, y, z0 - 0.05), V.P(x + w + 0.05, y, z1 + 0.05), V.P(x - 0.05, y, z1 + 0.05)], "#f8fafc");
-  poly(V.ctx, [V.P(x, y, z0), V.P(x + w, y, z0), V.P(x + w, y, z1), V.P(x, y, z1)], sky.top);
-  poly(V.ctx, [V.P(x, y, z0), V.P(x + w, y, z0), V.P(x + w, y, z0 + 0.45), V.P(x, y, z0 + 0.45)], sky.city);
-  const mid = V.P(x + w / 2, y, z0), midT = V.P(x + w / 2, y, z1);
-  V.ctx.strokeStyle = "#f8fafc"; V.ctx.lineWidth = 2; V.ctx.beginPath(); V.ctx.moveTo(mid[0], mid[1]); V.ctx.lineTo(midT[0], midT[1]); V.ctx.stroke();
+  const y = 0.01, z0 = 0.9, z1 = 2.35, ctx = V.ctx;
+  const pane = (x0, x1, za, zb, fill) => poly(ctx, [V.P(x0, y, za), V.P(x1, y, za), V.P(x1, y, zb), V.P(x0, y, zb)], fill);
+  pane(x - 0.06, x + w + 0.06, z0 - 0.06, z1 + 0.06, "#fbfbf5");
+  pane(x, x + w, z0, z1, sky.top);
+  // a skyline, the same one every time for this window
+  for (let i = 0, bx = x; bx < x + w - 0.01; i++) {
+    const h = hash(i + ":" + x.toFixed(1)), bw = Math.min(0.2 + (h % 5) * 0.05, x + w - bx), top = z0 + 0.25 + ((h >>> 4) % 7) * 0.07;
+    pane(bx, bx + bw, z0, top, sky.city);
+    if (sky.lights) for (let k = 0; k < 4; k++) if ((h >>> (8 + k)) & 1) pane(bx + 0.04, bx + 0.09, z0 + 0.08 + k * 0.12, z0 + 0.13 + k * 0.12, sky.lights);
+    bx += bw;
+  }
+  ctx.strokeStyle = "#fbfbf5"; ctx.lineWidth = Math.max(1.2, V.U * 0.04);
+  for (const [p, q] of [[V.P(x + w / 2, y, z0), V.P(x + w / 2, y, z1)], [V.P(x, y, 1.75), V.P(x + w, y, 1.75)]]) { ctx.beginPath(); ctx.moveTo(...p); ctx.lineTo(...q); ctx.stroke(); }
 }
 
-export function skyAt(date) {
+/** The view outside. By day it follows the clock; the night office always has a night sky. */
+export function skyAt(date, night) {
+  if (night) return { top: "#22345c", city: "#152241", lights: "#ffd98a" };
   const h = date.getHours() + date.getMinutes() / 60;
-  if (h >= 7 && h < 17) return { top: "#a9d8f5", city: "#8fb3cc" };
-  if (h >= 17 && h < 19.5) return { top: "#f6c29a", city: "#b98a8a" };
-  if (h >= 5 && h < 7) return { top: "#c7b8e0", city: "#9a8fb5" };
-  return { top: "#1f2a44", city: "#2c3a5c" };
+  if (h >= 5 && h < 7.5) return { top: "#d9cdea", city: "#a79dc0" };
+  if (h >= 16.5 && h < 19.5) return { top: "#f8cfa4", city: "#c39a92" };
+  return { top: "#b5def4", city: "#93b6c9" };
 }
 
 /** A framed board on the left (x = 0) wall with the floor's numbers. */
@@ -387,23 +416,7 @@ export function drawDoor(V, y, open) {
   }
 }
 
-// ---------- activity ----------
-
-/** What an agent is doing, from its last tool and event. */
-export function activityOf(agent) {
-  if (agent.status === "stopped") return "stop";
-  if (agent.status === "waiting") return "wait";
-  if (agent.last_type === "prompt") return "think";
-  const t = agent.last_tool || "";
-  if (/^(Bash|BashOutput|KillShell|Monitor|PowerShell)$/.test(t)) return "terminal";
-  if (/^(Read|NotebookRead)$/.test(t)) return "read";
-  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(t)) return "write";
-  if (/^(Grep|Glob|LS|ToolSearch)$/.test(t)) return "search";
-  if (/^(WebFetch|WebSearch)$/.test(t)) return "web";
-  if (/^(Agent|Task|SendMessage)$/.test(t)) return "delegate";
-  if (/^(TodoWrite|TaskCreate|TaskUpdate|ExitPlanMode|EnterPlanMode)$/.test(t)) return "plan";
-  return t ? "tool" : "think";
-}
+// ---------- badges ----------
 
 const BADGE = {
   terminal: "#2a2520", read: "#557a8c", write: "#2f5d46", search: "#6f8150", web: "#4f7f8f", delegate: "#b7802a",
@@ -560,4 +573,75 @@ export function drawDeskProps(V, x, y, w, d, seed) {
     const a = V.P(x + w - 0.38, y + 0.2, h + 0.02), b = V.P(x + w - 0.24, y + 0.26, h + 0.02);
     ctx.strokeStyle = "#c08a3a"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
   }
+}
+
+/** The edge of the floor, so the office reads as a model standing on the page. */
+export function drawSlab(V, Wm, Dm, night) {
+  const ctx = V.ctx, t = 0.32;
+  ctx.save();
+  ctx.filter = `blur(${Math.max(4, V.U * 0.4)}px)`;
+  poly(ctx, [V.P(0, Dm, -t - 0.5), V.P(Wm, Dm, -t - 0.5), V.P(Wm, 0, -t - 0.5), V.P(0, 0, -t - 0.5)], night ? "rgba(0,0,0,0.55)" : "rgba(24,48,34,0.3)");
+  ctx.restore();
+  poly(ctx, [V.P(0, Dm, 0), V.P(Wm, Dm, 0), V.P(Wm, Dm, -t), V.P(0, Dm, -t)], "#a27c50");
+  poly(ctx, [V.P(Wm, 0, 0), V.P(Wm, Dm, 0), V.P(Wm, Dm, -t), V.P(Wm, 0, -t)], "#86643e");
+  poly(ctx, [V.P(0, Dm, 0), V.P(Wm, Dm, 0), V.P(Wm, Dm, -0.05), V.P(0, Dm, -0.05)], "#c9a26f");
+  poly(ctx, [V.P(Wm, 0, 0), V.P(Wm, Dm, 0), V.P(Wm, Dm, -0.05), V.P(Wm, 0, -0.05)], "#ab8456");
+}
+
+/** Lettering painted on the floor, running along x. `size` and `maxW` are in metres. */
+export function floorText(V, text, x, y, { size = 0.34, maxW = 6, color = "#2c4636", font = "600", family = "serif", align = "left" } = {}) {
+  const ctx = V.ctx, U = V.U, [sx, sy] = V.P(x, y, 0);
+  ctx.save();
+  ctx.transform(C30, S30, -C30, S30, sx, sy);
+  ctx.font = `${font} ${size * U}px ${family}`;
+  let t = text;
+  if (ctx.measureText(t).width > maxW * U) {
+    while (t.length > 1 && ctx.measureText(t + "\u2026").width > maxW * U) t = t.slice(0, -1);
+    t = t.trimEnd() + "\u2026";
+  }
+  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "alphabetic";
+  ctx.fillText(t, 0, 0);
+  ctx.restore();
+}
+
+/** A cord along the floor through `pts` (world points), with rounded corners. */
+export function drawCord(V, pts, color, width, { dash = null, offset = 0 } = {}) {
+  const ctx = V.ctx, p = pts.map(([x, y]) => V.P(x, y, 0)), r = V.U * 0.22;
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(...p[0]);
+  for (let i = 1; i < p.length - 1; i++) {
+    const near = Math.min(r, Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]) / 2, Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) / 2);
+    ctx.arcTo(...p[i], ...p[i + 1], near);
+  }
+  ctx.lineTo(...p[p.length - 1]);
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (dash) { ctx.setLineDash(dash); ctx.lineDashOffset = offset; }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Turn the picture drawn so far into night: a dark layer with a soft hole at each light.
+ * Lights are { x, y, r, a, tint } in canvas pixels. Only pixels already drawn are touched.
+ */
+export function drawNight(ctx, layer, w, h, lights) {
+  const k = 0.5; // the layer is soft, so half size is plenty
+  if (layer.width !== Math.ceil(w * k) || layer.height !== Math.ceil(h * k)) { layer.width = Math.ceil(w * k); layer.height = Math.ceil(h * k); }
+  const g = layer.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = "copy"; g.fillStyle = "rgba(7,17,27,0.7)"; g.fillRect(0, 0, layer.width, layer.height);
+  g.globalCompositeOperation = "destination-out";
+  const pool = (c, l, stops) => {
+    c.save(); c.translate(l.x, l.y); c.scale(1, l.flat ?? 0.62);
+    const grad = c.createRadialGradient(0, 0, 0, 0, 0, l.r);
+    for (const [at, color] of stops) grad.addColorStop(at, color);
+    c.fillStyle = grad; c.beginPath(); c.arc(0, 0, l.r, 0, Math.PI * 2); c.fill(); c.restore();
+  };
+  g.setTransform(k, 0, 0, k, 0, 0);
+  for (const l of lights) pool(g, l, [[0, `rgba(0,0,0,${l.a})`], [0.45, `rgba(0,0,0,${l.a * 0.55})`], [1, "rgba(0,0,0,0)"]]);
+  ctx.save();
+  ctx.globalCompositeOperation = "source-atop";
+  ctx.drawImage(layer, 0, 0, w, h);
+  for (const l of lights) if (l.tint) pool(ctx, l, [[0, `rgba(${l.tint},0.2)`], [1, `rgba(${l.tint},0)`]]);
+  ctx.restore();
 }

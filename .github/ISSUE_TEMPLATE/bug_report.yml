@@ -1,0 +1,88 @@
+name: Bug report
+description: Something doesn't work as the README says it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! For a security problem, please don't use this form; see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. npx agentreins
+        2. npx agentreins init in a project
+        3. Asked Claude to ...
+        4. ...
+    validations:
+      required: true
+  - type: input
+    id: agentreins
+    attributes:
+      label: agentreins version
+      description: "`npx agentreins --version`"
+    validations:
+      required: true
+  - type: input
+    id: claude-code
+    attributes:
+      label: Claude Code or Codex version
+      description: "`claude --version` or `codex --version`"
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: "`node --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Windows (WSL)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      description: Only if the problem is in the office page.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Office page / drawing
+        - Agents missing or in the wrong place
+        - Limits per sub-agent
+        - Loop brake
+        - Stop
+        - Approvals
+        - Cost, tokens or budgets
+        - Hiring sub-agents
+        - init / remove
+        - Claude Code plugin
+        - cost on / cost off
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Terminal output
+      description: Anything agentreins printed. Please remove anything private first.
+      render: text

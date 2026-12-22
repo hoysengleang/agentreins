@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { init, remove } from "./init.js";
 import { costOff, costOn } from "./cost.js";
+import { DEFAULT_LOOP } from "./guard.js";
+import { DEFAULT_PORT } from "./term.js";
 
 // node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -13,42 +15,76 @@ if (major < 22 || (major === 22 && minor < 13)) {
   process.exit(1);
 }
 
-const HELP = `agentreins: a live 3D office where you watch and stop your coding agents and their sub-agents.
+const HELP = `agentreins: see every sub-agent, and stop the one that's running away.
 
 Usage:
-  npx agentreins [start]          Start the local server and open-office page
-  npx agentreins init [dir]       Add hooks to a project's .claude/settings.local.json
-  npx agentreins remove [dir]     Remove those hooks again
+  npx agentreins [start]          Open the office: a page on this computer
+  npx agentreins init [dir]       Connect a project (hooks in .claude/settings.local.json)
+  npx agentreins remove [dir]     Disconnect it again
   npx agentreins cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
 
+Brakes (start). You can change the first four per project, team or agent in the office:
+  --budget <usd>         Stop a team when it has spent this much
+  --agent-budget <usd>   Limit for each sub-agent: dollars,
+  --agent-minutes <n>      minutes of work,
+  --agent-calls <n>        and tool calls
+  --loop <n>             Ask you when an agent makes the same call n times (default 8; 0 = off)
+  --approve-wait <s>     How long a question waits for you in the office (default 90; 0 = don't wait)
+
 Options:
-  --port <n>       Port (default 7788, or AGENTREINS_PORT)
-  --db <path>      History database (default ~/.agentreins/agentreins.db, or AGENTREINS_DB)
-  --budget <usd>   start: default budget for each new session; agents stop when it's spent
-  --approve-wait <s> start: how long a permission request waits for your answer in the office
-                   while the page is open (default 90; 0 = always answer in the terminal)
-  --shared         init/remove: use .claude/settings.json (committed, affects teammates)
-  --project <name> init: project name shown in the office (default: folder name)
-  -v, --version    Print version
-  -h, --help       Print this help
+  --port <n>             Port (default 7788, or AGENTREINS_PORT)
+  --db <path>            History (default ~/.agentreins/agentreins.db, or AGENTREINS_DB)
+  --project <name>       init: name shown in the office (default: folder name)
+  --codex                init/remove: connect Codex instead of Claude Code (.codex/hooks.json)
+  --shared               init/remove: use .claude/settings.json (committed, affects teammates)
+  -v, --version          Print version
+  -h, --help             Print this help
+
+No agents running yet? Start it and add /?demo to the address.
 `;
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    port: { type: "string" },
-    db: { type: "string" },
-    budget: { type: "string" },
-    "approve-wait": { type: "string" },
-    shared: { type: "boolean", default: false },
-    project: { type: "string" },
-    version: { type: "boolean", short: "v" },
-    help: { type: "boolean", short: "h" },
-  },
-});
+function readArgs() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        port: { type: "string" },
+        db: { type: "string" },
+        budget: { type: "string" },
+        "agent-budget": { type: "string" },
+        "agent-minutes": { type: "string" },
+        "agent-calls": { type: "string" },
+        loop: { type: "string" },
+        "approve-wait": { type: "string" },
+        codex: { type: "boolean", default: false },
+        shared: { type: "boolean", default: false },
+        project: { type: "string" },
+        version: { type: "boolean", short: "v" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (err) {
+    console.error(`agentreins: ${(err as Error).message.split(". ")[0]}\nSee every option with: npx agentreins --help`);
+    process.exit(1);
+  }
+}
 
+const { values, positionals } = readArgs();
 const [command = "start", arg] = positionals;
-const port = Number(values.port ?? process.env.AGENTREINS_PORT ?? 7788);
+
+type Rule = [ok: (n: number) => boolean, words: string];
+const ABOVE_0: Rule = [(n) => n > 0, "a number above 0"];
+const COUNT: Rule = [(n) => n > 0 && Number.isInteger(n), "a whole number above 0"];
+const upTo = (max: number): Rule => [(n) => n >= 0 && n <= max && Number.isInteger(n), `a whole number from 0 to ${max}`];
+
+/** A number option, or null when it isn't given. */
+function number(name: "budget" | "agent-budget" | "agent-minutes" | "agent-calls" | "loop" | "approve-wait", [ok, words]: Rule): number | null {
+  const text = values[name], n = Number(text);
+  if (text == null) return null;
+  if (!text.trim() || !Number.isFinite(n) || !ok(n)) throw new Error(`--${name} must be ${words}`);
+  return n;
+}
+const port = Number(values.port ?? process.env.AGENTREINS_PORT ?? DEFAULT_PORT);
 
 try {
   if (values.help) {
@@ -60,20 +96,22 @@ try {
     throw new Error(`invalid port: ${values.port}`);
   } else if (command === "start") {
     const dbPath = values.db ?? process.env.AGENTREINS_DB ?? join(homedir(), ".agentreins", "agentreins.db");
-    const budget = values.budget == null ? null : Number(values.budget);
-    if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) throw new Error(`invalid budget: ${values.budget}`);
-    const approveWait = Number(values["approve-wait"] ?? 90);
-    if (!Number.isInteger(approveWait) || approveWait < 0 || approveWait > 110) throw new Error("--approve-wait must be 0 to 110 seconds");
+    const options = {
+      port, host: "127.0.0.1", dbPath, defaultBudget: number("budget", ABOVE_0),
+      agentLimits: { usd: number("agent-budget", ABOVE_0), minutes: number("agent-minutes", ABOVE_0), calls: number("agent-calls", COUNT) },
+      loop: number("loop", upTo(1000)) ?? DEFAULT_LOOP,
+      approveWait: number("approve-wait", upTo(110)) ?? 90,
+    };
     // Node 22 and 24 call node:sqlite experimental on every run; hide that one warning, keep all others.
     const emitWarning = process.emitWarning;
     process.emitWarning = ((warning: string | Error, ...rest: any[]) =>
       String(warning).startsWith("SQLite is an experimental feature") ? undefined : (emitWarning as any).call(process, warning, ...rest)) as typeof process.emitWarning;
     const { startServer } = await import("./server.js");
-    startServer({ port, host: "127.0.0.1", dbPath, defaultBudget: budget, approveWait });
+    startServer(options);
   } else if (command === "init") {
-    init({ dir: arg ?? ".", port, shared: values.shared, project: values.project });
+    init({ dir: arg ?? ".", port, shared: values.shared, codex: values.codex, project: values.project });
   } else if (command === "remove") {
-    remove({ dir: arg ?? ".", shared: values.shared });
+    remove({ dir: arg ?? ".", shared: values.shared, codex: values.codex });
   } else if (command === "cost" && arg === "on") {
     costOn(port);
   } else if (command === "cost" && arg === "off") {

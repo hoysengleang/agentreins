@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { init, remove } from "../src/init.js";
-import { CLAUDE_HOOK_EVENTS } from "../src/normalize.js";
+import { CLAUDE_HOOK_EVENTS, CODEX_HOOK_EVENTS } from "../src/normalize.js";
 import { quiet, tempDir } from "./helpers.js";
 
 quiet();
@@ -14,9 +15,9 @@ const write = (dir: string, data: unknown, name = "settings.local.json") => {
   writeFileSync(join(dir, ".claude", name), typeof data === "string" ? data : JSON.stringify(data));
 };
 const urls = (settings: any) =>
-  Object.values(settings.hooks ?? {}).flatMap((groups: any) => groups.flatMap((g: any) => g.hooks.map((h: any) => h.url)));
+  Object.values(settings.hooks ?? {}).flatMap((groups: any) => groups.flatMap((g: any) => g.hooks.map((h: any) => /"(http:[^"]+)"/.exec(h.command)?.[1])));
 
-test("init adds one HTTP hook per event, with a longer timeout for permission requests", () => {
+test("init adds one hook per event, with a longer timeout where the user may be asked", () => {
   const dir = tempDir();
   init({ dir, port: 7788, shared: false });
   const s = read(dir);
@@ -24,9 +25,9 @@ test("init adds one HTTP hook per event, with a longer timeout for permission re
   for (const event of CLAUDE_HOOK_EVENTS) {
     assert.equal(s.hooks[event].length, 1);
     const [hook] = s.hooks[event][0].hooks;
-    assert.equal(hook.type, "http");
-    assert.equal(hook.url, `http://127.0.0.1:7788/hooks/claude?project=${encodeURIComponent(dir.split("/").pop()!)}`);
-    assert.equal(hook.timeout, event === "PermissionRequest" ? 120 : 10);
+    assert.equal(hook.type, "command");
+    assert.ok(hook.command.includes(`"http://127.0.0.1:7788/hooks/claude?project=${encodeURIComponent(dir.split("/").pop()!)}"`));
+    assert.equal(hook.timeout, ["PermissionRequest", "PreToolUse"].includes(event) ? 120 : event === "SessionEnd" ? 3 : 10);
   }
 });
 
@@ -39,7 +40,7 @@ test("init leaves other settings and other hooks alone", () => {
   assert.equal(s.model, "opus");
   assert.deepEqual(s.hooks.Notification, [{ hooks: [theirs] }]);
   assert.deepEqual(s.hooks.PreToolUse[0], { matcher: "Bash", hooks: [theirs] });
-  assert.equal(s.hooks.PreToolUse[1].hooks[0].url, "http://127.0.0.1:7788/hooks/claude?project=my%20shop");
+  assert.match(s.hooks.PreToolUse[1].hooks[0].command, /"http:\/\/127\.0\.0\.1:7788\/hooks\/claude\?project=my%20shop"/);
 });
 
 test("running init again updates its own hooks in place", () => {
@@ -91,4 +92,29 @@ test("a broken settings file is refused, not overwritten", () => {
   assert.throws(() => init({ dir, port: 7788, shared: false }), /not valid JSON/);
   assert.throws(() => remove({ dir, shared: false }), /not valid JSON/);
   assert.equal(readFileSync(join(dir, ".claude", "settings.local.json"), "utf8"), "{ not json");
+});
+
+test("init replaces the HTTP hooks of older versions", () => {
+  const dir = tempDir();
+  write(dir, { hooks: { Stop: [{ hooks: [{ type: "http", url: "http://127.0.0.1:7788/hooks/claude?project=x", timeout: 10 }] }] } });
+  init({ dir, port: 7788, shared: false });
+  const [{ hooks }] = read(dir).hooks.Stop;
+  assert.deepEqual([hooks.length, hooks[0].type, hooks[0].url], [1, "command", undefined]);
+});
+
+test("--codex connects Codex with a command that never fails when the office is closed", () => {
+  const dir = tempDir(), file = join(dir, ".codex", "hooks.json"), saved = () => JSON.parse(readFileSync(file, "utf8"));
+  const theirs = { type: "command", command: "echo hi" };
+  mkdirSync(join(dir, ".codex"));
+  writeFileSync(file, JSON.stringify({ hooks: { Stop: [{ hooks: [theirs] }] } }));
+  init({ dir, port: 1, shared: false, codex: true, project: "my shop" });
+  init({ dir, port: 1, shared: false, codex: true, project: "my shop" });
+  assert.deepEqual(Object.keys(saved().hooks).sort(), [...CODEX_HOOK_EVENTS].sort());
+  const [{ hooks: [hook] }] = saved().hooks.PreToolUse;
+  assert.match(hook.command, /^curl .*"http:\/\/127\.0\.0\.1:1\/hooks\/codex\?project=my%20shop" \|\| exit 0$/);
+  const run = spawnSync("sh", ["-c", hook.command], { input: "{}", encoding: "utf8" });
+  assert.deepEqual([run.status, run.stdout, run.stderr], [0, "", ""], "nothing listens on port 1");
+  assert.equal(existsSync(join(dir, ".claude")), false);
+  remove({ dir, shared: false, codex: true });
+  assert.deepEqual(saved(), { hooks: { Stop: [{ hooks: [theirs] }] } });
 });
