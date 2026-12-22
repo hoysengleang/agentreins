@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-22)
 
-First release.
+First release. On npm as `agentreins-office`: `npx agentreins-office`.
 
 - **The office:** every Claude Code and Codex agent at a desk, live. Day and night, timeline, replay, searchable log, demo at `/?demo`.
 - **Limits per sub-agent** in dollars, minutes and tool calls: told to wrap up at 80%, asked to report at 100%, then stopped. Only that one.
