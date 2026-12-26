@@ -4,6 +4,8 @@ import { kindOfTool } from "../lib/labels.js";
 
 const STATUS_AFTER = { agent_stop: "done", stop: "idle", permission: "waiting" };
 const statusAfter = (ev) => (ev.type === "loop" && ev.decision !== "deny" ? "waiting" : STATUS_AFTER[ev.type] ?? "running");
+/** A result can arrive after its agent has finished. That's not new work. */
+const isLate = (ev, finished) => finished && (ev.type === "tool_result" || ev.type === "tool_error");
 
 /** An empty office: session id -> { session, agents: Map }. */
 export const emptyState = () => new Map();
@@ -30,7 +32,7 @@ export function applyEvent(state, ev) {
   a.last_seen = ev.ts;
   a.last_type = ev.type;
   // "stopped" sticks until a new prompt or a new start of that agent
-  if (a.status !== "stopped" || ev.type === "prompt" || ev.type === "agent_start") a.status = statusAfter(ev);
+  if (a.status !== "stopped" || ev.type === "prompt" || ev.type === "agent_start") a.status = isLate(ev, a.status === "done") ? "done" : statusAfter(ev);
   if ((ev.type === "tool_call" || ev.type === "permission" || ev.type === "loop") && ev.decision !== "stop" && ev.decision !== "deny") {
     a.last_tool = ev.tool ?? null;
     a.last_summary = ev.summary ?? null;
@@ -90,6 +92,8 @@ export function lanesOf(events, now) {
     if (ev.decision === "stop") { lane.marks.push({ ts: ev.ts, kind: "stop" }); continue; }
     if (ev.type === "tool_error") lane.marks.push({ ts: ev.ts, kind: "error" });
     if (ev.type === "loop" || (ev.type === "tool_call" && ev.reason)) lane.marks.push({ ts: ev.ts, kind: "warn", ev });
+    if (isLate(ev, lane.finished)) continue;
+    lane.finished = ev.type === "agent_stop";
     if (ev.type === "agent_stop" || ev.type === "stop") continue;
     const group = statusAfter(ev) === "waiting" ? "wait"
       : (ev.type === "tool_call" && ev.decision !== "deny") || (ev.type === "approval" && ev.decision === "allow") ? groupOfTool(ev.tool) : "think";
@@ -99,6 +103,7 @@ export function lanesOf(events, now) {
     if (lane.open) lane.live = now - lane.open.from < MAX_OPEN;
     close(lane, now);
     delete lane.open;
+    delete lane.finished;
     if (lane.segments.length) lane.to = Math.max(lane.to, lane.segments.at(-1).to);
   }
   // teams in the order they started; the lead first, then sub-agents as they joined

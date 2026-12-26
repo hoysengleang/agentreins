@@ -49,6 +49,25 @@ test("agent status follows its events", () => {
   assert.equal(agent(s).status, "idle");
 });
 
+test("a result that arrives after a sub-agent finished doesn't wake it up", () => {
+  const s = new Store(":memory:"), who = { agent_id: "a1", agent_type: "general-purpose" };
+  s.record(ev("agent_start", { ...who, ts: 1_000 }), null);
+  s.record(ev("tool_call", { ...who, ts: 1_060, tool: "SubagentHandback" }), null);
+  s.record(ev("agent_stop", { ...who, ts: 1_120 }), null);
+  for (const [type, ts] of [["tool_result", 1_121], ["tool_error", 1_500]] as const) {
+    s.record(ev(type, { ...who, ts, tool: "SubagentHandback" }), null);
+    assert.equal(agent(s, "a1").status, "done", type);
+    assert.equal(agent(s, "a1").use.minutes, 2, "its clock stays stopped");
+  }
+  assert.equal(s.projects()[0].running_agents, 0);
+
+  // sent back to work: that does wake it, and the time in between isn't counted
+  s.record(ev("tool_call", { ...who, ts: 2_000, tool: "Read" }), null);
+  assert.equal(agent(s, "a1").status, "running");
+  s.record(ev("agent_stop", { ...who, ts: 2_060 }), null);
+  assert.equal(agent(s, "a1").use.minutes, 3);
+});
+
 test("'stopped' sticks until a new prompt", () => {
   const s = new Store(":memory:");
   s.record(ev("tool_call"), null);

@@ -75,6 +75,7 @@ const DAY: AgentEvent[] = [
   ev(136, "tool_call", { agent_id: "b2", agent_type: "tester", tool: "Bash", summary: "npm test", decision: "stop", reason: "Stopped" }),
   ev(137, "tool_result", { agent_id: "b2", agent_type: "tester", tool: "Bash" }),
   ev(140, "agent_stop", { agent_id: "a1", agent_type: "Explore" }),
+  ev(141, "tool_result", { agent_id: "a1", agent_type: "Explore", tool: "SubagentHandback" }), // Claude Code can send this after the stop
   ev(150, "stop"),
   ev(160, "session_end"),
 ];
@@ -109,6 +110,15 @@ test("the timeline has a lane per agent, lead first", () => {
   ]);
   assert.deepEqual(a1.marks, [{ ts: 134, kind: "error" }]);
   assert.deepEqual(lanes[2].marks, [{ ts: 136, kind: "stop" }]);
+});
+
+test("a finished agent stays finished in replay and on the timeline", () => {
+  const a1 = (t: number) => officeAt(DAY, t).sessions[0].agents.find((a: any) => a.agent_id === "a1").status;
+  assert.deepEqual([139, 140, 141, 155].map(a1), ["running", "done", "done", "done"]);
+
+  const back = [...DAY.slice(0, -2), ev(145, "tool_call", { agent_id: "a1", agent_type: "Explore", tool: "Read" }), ev(148, "agent_stop", { agent_id: "a1", agent_type: "Explore" })];
+  const lane = lanesOf(back, 200).find((l: any) => l.agent_id === "a1");
+  assert.deepEqual(lane.segments.slice(-2).map((s: any) => [s.from, s.to, s.group]), [[134, 140, "think"], [145, 148, "read"]]);
 });
 
 test("an agent that went silent doesn't look busy forever", () => {

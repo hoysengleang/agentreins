@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-12-26)
+
+- **Finished sub-agents leave their desks.** Claude Code can send the result of a sub-agent's last step just after the sub-agent has finished. The office took that for new work, so the sub-agent stayed "working" until the session ended, and its minutes kept counting.
+
 ## 0.1.2 (2026-12-23)
 
 Found by testing 0.1.1 with real Claude Code teams ([docs/PROOF.md](docs/PROOF.md)):
