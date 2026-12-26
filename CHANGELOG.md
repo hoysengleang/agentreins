@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4 (2026-12-27)
 
 - **A sub-agent that goes silent says "No news".** If its finish never reached the office, it stayed "working" and its minutes kept counting until the session ended. Now, after 10 minutes without news, its clock stands still and it no longer counts as working. It isn't called finished, because a long command is silent too: when that command's result arrives, its time still counts. Thanks to a reader on dev.to for pointing this out.
 
