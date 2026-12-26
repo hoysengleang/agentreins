@@ -20,8 +20,9 @@ export function renderCard() {
     quiet || a.status === "running" || a.status === "waiting" ? h("p", { class: "now" }, h("b", {}, quiet ? "Last step" : a.status !== "waiting" ? "Now" : a.last_type === "loop" ? "Going in circles" : "Waiting for you"), h("code", {}, full || doing(a, state.shown.now))) : null,
     h("dl", {}, fact("Tool calls", a.tool_calls), state.replay ? null : [fact("Spent", a.cost_usd ? money(a.cost_usd) : "Not tracked"), a.output_tokens ? [fact("Tokens in", tokens(a.input_tokens)), fact("Tokens out", tokens(a.output_tokens)), fact("From cache", tokens(a.cache_read_tokens))] : null, a.model ? fact("Model", a.model) : null],
       quiet ? fact("Last news", ago(state.shown.now - a.last_seen)) : fact(active ? "Here for" : "Was here", lasted((active ? state.shown.now : a.last_seen) - a.started))),
-    quiet ? h("p", { class: "hint" }, "It may be busy with a long command, or its finish never reached the office. Its clock stands still until it's heard from.") : null,
     state.replay ? null : agentLimits(s, a, key, active),
+    // below the limits: coming and going above them would rebuild the form while someone types in it
+    quiet ? h("p", { class: "hint" }, "It may be busy with a long command, or its finish never reached the office. Its clock stands still until it's heard from.") : null,
     active ? h("div", { class: "row" }, stopping
       ? [h("span", { class: "pending" }, "Stopping at the next step"), h("button", { type: "button", class: "btn", "data-act": "unstop", "data-session": s.session_id, "data-id": s.stop_requested ? null : a.agent_id }, "Cancel")]
       : h("button", { type: "button", class: "btn danger", "data-act": "stop", "data-session": s.session_id, "data-id": a.agent_id }, icon("stop"), a.agent_id === "main" ? "Stop the lead" : "Stop this agent")) : null,
