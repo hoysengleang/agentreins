@@ -203,6 +203,11 @@ export class Store {
     return this.sql(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
   }
 
+  private statusOf(session_id: string, agent_id: string): AgentStatus | undefined {
+    const r = this.sql(`SELECT status FROM agents WHERE session_id = ? AND agent_id = ?`).get(session_id, agent_id) as { status: AgentStatus } | undefined;
+    return r?.status;
+  }
+
   /** Save an event and update the session and agent it belongs to. Returns the event id. ui/timeline/replay.js mirrors these rules. */
   record(ev: AgentEvent, cwd: string | null): number {
     return this.together(() => this.write(ev, cwd));
@@ -217,7 +222,7 @@ export class Store {
     if (ev.type === "session_end") {
       this.sql(`UPDATE sessions SET ended = ? WHERE session_id = ?`).run(ev.ts, ev.session_id);
     } else if (ev.type !== "budget") {
-      const status = agentStatus(ev);
+      const status = agentStatus(ev, isResult(ev) ? this.statusOf(ev.session_id, ev.agent_id) : undefined);
       // 'stopped' sticks until a new prompt or a new start of that agent.
       const unstick = ev.type === "prompt" || ev.type === "agent_start" ? 1 : 0;
       const idle = status === "running" ? null : ev.ts;
@@ -419,7 +424,11 @@ export class Store {
   }
 }
 
-function agentStatus(ev: AgentEvent): AgentStatus {
+const isResult = (ev: AgentEvent) => ev.type === "tool_result" || ev.type === "tool_error";
+
+function agentStatus(ev: AgentEvent, before?: AgentStatus): AgentStatus {
+  // Claude Code can send the result of a sub-agent's last step after the sub-agent has finished. That's not new work.
+  if (before === "done" && isResult(ev)) return "done";
   if (ev.type === "agent_stop") return "done";
   if (ev.type === "stop") return "idle";
   if (ev.type === "permission") return "waiting";
