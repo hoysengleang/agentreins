@@ -1,6 +1,6 @@
 // A made-up office that runs only in this page, so you can look around before connecting a project.
 // It answers the same calls as the real server (see request()) and touches nothing on your machine.
-import { emptyState, applyEvent, toDetail } from "./timeline/replay.js";
+import { QUIET_AFTER, emptyState, applyEvent, toDetail } from "./timeline/replay.js";
 import { LIMITS, limitShare } from "./lib/labels.js";
 
 const SHOP = "demo-shop", API = "demo-api";
@@ -53,7 +53,7 @@ export class DemoOffice {
   withLimits(project, a) {
     if (a.agent_id === "main") return { ...a, limits: null };
     const own = a.own ?? NO_LIMITS, all = this.limits[project];
-    const until = a.status === "running" || a.status === "waiting" ? now() : a.last_seen;
+    const until = a.status === "running" || a.status === "waiting" ? now() : a.status === "quiet" ? a.last_seen + QUIET_AFTER : a.last_seen;
     return {
       ...a, limit_usd: own.usd, limit_minutes: own.minutes, limit_calls: own.calls,
       limits: Object.fromEntries(LIMITS.map(({ key }) => [key, own[key] ?? all[key]])),
@@ -75,6 +75,7 @@ export class DemoOffice {
       [SHOP, COUPONS, "main", null, 0, "Explain how the coupon rules work", 95],
       [SHOP, CHECKOUT, "main", null, 60, "Add Stripe checkout and cover it with tests"],
       [SHOP, CHECKOUT, "a11ce001", "Explore", 85],
+      [SHOP, CHECKOUT, "9a1e0008", "web-reader", 65, null, 40, true], // its finish got lost: no news
       [SHOP, CHECKOUT, "b0b00002", "Plan", 98, null, 330],
       [SHOP, CHECKOUT, "c0de0003", "general-purpose", 190],
       [SHOP, CHECKOUT, "d00d0004", "general-purpose", 240],
@@ -85,7 +86,7 @@ export class DemoOffice {
       [API, UPGRADE, "aaaa0007", "Explore", 400],
     ];
     const past = [];
-    for (const [project, sid, aid, type, start, prompt, lasts] of crew) {
+    for (const [project, sid, aid, type, start, prompt, lasts, lost] of crew) {
       let t = t0 + start, i = 0;
       const end = lasts ? t + lasts : now() - 1 - Math.random() * 3;
       const work = WORK[type ?? "main"];
@@ -99,6 +100,7 @@ export class DemoOffice {
         if (t + d < end) add(t + d, type === "test-runner" && i === 3 ? "tool_error" : "tool_result", { tool, summary });
         t += d + 1 + Math.random() * 4;
       }
+      if (lost) continue;
       if (lasts) add(end, prompt ? "stop" : "agent_stop", {});
       else this.workers.set(sid + ":" + aid, { project, sid, aid, type, step: i, next: now() + 1 + Math.random() * 5, busy: true });
     }

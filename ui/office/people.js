@@ -160,7 +160,7 @@ export function drawPerson(V, x, y, look, { pose = "stand", facing = "toward", s
 
 const BADGE = {
   terminal: "#2a2520", read: "#557a8c", write: "#2f5d46", search: "#6f8150", web: "#4f7f8f", delegate: "#b7802a",
-  plan: "#a7772a", tool: "#625a4f", think: "#8a8172", wait: "#c8902e", stop: "#b5543c", coffee: "#7a4a2a", sleep: "#625a4f",
+  plan: "#a7772a", tool: "#625a4f", think: "#8a8172", wait: "#c8902e", stop: "#b5543c", quiet: "#a39a8b", coffee: "#7a4a2a", sleep: "#625a4f",
 };
 
 /** A small round badge with a vector icon, shown above a person's head. */
@@ -179,6 +179,7 @@ export function drawBadge(ctx, kind, cx, cy, r) {
     case "delegate": ctx.moveTo(cx - s * 0.8, cy); ctx.lineTo(cx + s * 0.7, cy); ctx.moveTo(cx + s * 0.2, cy - s * 0.5); ctx.lineTo(cx + s * 0.75, cy); ctx.lineTo(cx + s * 0.2, cy + s * 0.5); ctx.stroke(); break;
     case "wait": ctx.moveTo(cx, cy - s * 0.75); ctx.lineTo(cx, cy + s * 0.15); ctx.stroke(); ctx.beginPath(); ctx.arc(cx, cy + s * 0.65, r * 0.1, 0, Math.PI * 2); ctx.fill(); break;
     case "stop": ctx.moveTo(cx - s * 0.6, cy - s * 0.6); ctx.lineTo(cx + s * 0.6, cy + s * 0.6); ctx.moveTo(cx + s * 0.6, cy - s * 0.6); ctx.lineTo(cx - s * 0.6, cy + s * 0.6); ctx.stroke(); break;
+    case "quiet": ctx.arc(cx, cy, s * 0.85, 0, Math.PI * 2); ctx.moveTo(cx, cy - s * 0.5); ctx.lineTo(cx, cy); ctx.lineTo(cx + s * 0.4, cy + s * 0.2); ctx.stroke(); break; // a clock
     case "coffee": ctx.moveTo(cx - s * 0.6, cy - s * 0.3); ctx.lineTo(cx - s * 0.5, cy + s * 0.7); ctx.lineTo(cx + s * 0.4, cy + s * 0.7); ctx.lineTo(cx + s * 0.5, cy - s * 0.3); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.arc(cx + s * 0.6, cy + s * 0.15, s * 0.25, -Math.PI / 2, Math.PI / 2); ctx.stroke(); break;
     case "sleep": ctx.moveTo(cx - s * 0.5, cy - s * 0.5); ctx.lineTo(cx + s * 0.5, cy - s * 0.5); ctx.lineTo(cx - s * 0.5, cy + s * 0.5); ctx.lineTo(cx + s * 0.5, cy + s * 0.5); ctx.stroke(); break;
     default: for (const dx of [-0.6, 0, 0.6]) { ctx.moveTo(cx + dx * s + 1, cy); ctx.arc(cx + dx * s, cy, r * 0.1, 0, Math.PI * 2); } ctx.fill();
