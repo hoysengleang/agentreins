@@ -94,6 +94,7 @@ plugin/        the Claude Code plugin
 
 - In `ui/`, imports go one way: `app.js` → `actions.js` → `page.js` → `panels/` → `state.js` and `lib/`. A panel never imports `page.js`.
 - `Store.record()` and `ui/timeline/replay.js` follow the same rules. A test compares them after every event.
+- "No news" is worked out when someone looks, never stored: `view()` in `src/store.ts` and `statusAt()` in `replay.js`, with the same `QUIET_AFTER`. A test compares them.
 - `plugin/hooks/hooks.json` and `init` send the same hooks. A test compares them.
 - `package.json` and `plugin/.claude-plugin/plugin.json` have the same version. A test checks it.
 - Both plugin and `init` in one project is fine: the same event sent twice counts once.

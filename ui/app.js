@@ -38,8 +38,8 @@ setInterval(() => {
 
 setInterval(() => { tick(); if (!state.replay && !document.hidden && state.detail && state.view === "timeline") renderTimeline(); }, 1000);
 
-// people go home on a timer even when nothing new happens
-setInterval(() => { if (state.detail && !state.replay) { office.relayout(); renderTeams(); renderWelcome(); } }, 15000);
+// people go home, and go quiet, on a timer: nothing new has to happen. Offline, the top bar already says so.
+setInterval(() => { if (state.detail && !state.replay) loadAll().catch(() => { office.relayout(); renderTeams(); renderWelcome(); }); }, 15000);
 
 render($("foldBtn"), icon("down"));
 setTheme(document.documentElement.dataset.theme);

@@ -52,8 +52,14 @@ export type SessionRow = {
 /** A session as the page sees it. `task` is its first prompt still in the history: what the team is called. */
 export type TeamRow = SessionRow & { task: string | null };
 
-/** An agent as the page sees it: `limits` and `use` are null for the lead, whose brake is the team budget. */
-export type AgentView = AgentRow & { limits: Limits | null; use: Use };
+/** Seconds a working sub-agent may be silent before it has "no news". ui/timeline/replay.js has the same number. */
+const QUIET_AFTER = 10 * 60;
+
+/**
+ * An agent as the page sees it. `limits` is null for the lead, whose brake is the team budget. "quiet" is never
+ * stored: it's a working sub-agent that hasn't been heard from. It may be busy with a long command, or its finish got lost.
+ */
+export type AgentView = Omit<AgentRow, "status"> & { status: AgentStatus | "quiet"; limits: Limits | null; use: Use };
 
 export type ProjectRow = {
   project: string;
@@ -226,16 +232,18 @@ export class Store {
       // 'stopped' sticks until a new prompt or a new start of that agent.
       const unstick = ev.type === "prompt" || ev.type === "agent_start" ? 1 : 0;
       const idle = status === "running" ? null : ev.ts;
+      // The clock stops when there's no news. A result shows a tool was running all along, so then the silence was work.
+      const paused = ev.agent_id !== "main" && !isResult(ev) ? 1 : 0;
       this.sql(
         `INSERT INTO agents (session_id, agent_id, agent_type, status, started, last_seen, last_type, idle_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, agent_id) DO UPDATE SET
-           idle_s = agents.idle_s + COALESCE(excluded.last_seen - agents.idle_since, 0),
+           idle_s = agents.idle_s + COALESCE(excluded.last_seen - agents.idle_since, ? * MAX(0, excluded.last_seen - agents.last_seen - ${QUIET_AFTER})),
            idle_since = excluded.idle_since,
            agent_type = COALESCE(excluded.agent_type, agents.agent_type),
            last_seen = excluded.last_seen,
            last_type = excluded.last_type,
            status = CASE WHEN agents.status = 'stopped' AND ? = 0 THEN 'stopped' ELSE excluded.status END`,
-      ).run(ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, ev.type, idle, unstick);
+      ).run(ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, ev.type, idle, paused, unstick);
 
       // someone who comes back after reaching a limit is told about it again before being stopped
       if (ev.type === "agent_start") this.setLimitStage(ev.session_id, ev.agent_id, 0, ev.ts);
@@ -380,17 +388,17 @@ export class Store {
       .run(session_id, agent_id);
   }
 
-  projects(): ProjectRow[] {
+  projects(now = Date.now() / 1000): ProjectRow[] {
     return this
       .sql(
         `SELECT s.project AS project, COUNT(*) AS sessions, MAX(s.last_seen) AS last_seen, SUM(s.cost_usd) AS cost_usd,
            (SELECT COUNT(*) FROM agents a JOIN sessions s2 ON a.session_id = s2.session_id
-             WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'running') AS running_agents,
+             WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'running' AND (a.agent_id = 'main' OR a.last_seen >= ?)) AS running_agents,
            (SELECT COUNT(*) FROM agents a JOIN sessions s2 ON a.session_id = s2.session_id
              WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'waiting') AS waiting_agents
          FROM sessions s GROUP BY s.project ORDER BY last_seen DESC`,
       )
-      .all() as ProjectRow[];
+      .all(now - QUIET_AFTER) as ProjectRow[];
   }
 
   /** One project for the page. `after` leaves out events the page already has. */
@@ -437,7 +445,9 @@ function agentStatus(ev: AgentEvent, before?: AgentStatus): AgentStatus {
 }
 
 function view(a: AgentRow, project: Limits, now: number): AgentView {
-  const seconds = Math.max(0, (a.idle_since ?? now) - a.started - a.idle_s);
+  const newsUntil = a.agent_id === "main" ? Infinity : a.last_seen + QUIET_AFTER;
+  const status = a.status === "running" && now > newsUntil ? "quiet" : a.status;
+  const seconds = Math.max(0, (a.idle_since ?? Math.min(now, newsUntil)) - a.started - a.idle_s);
   const own = { usd: a.limit_usd, minutes: a.limit_minutes, calls: a.limit_calls };
-  return { ...a, use: { usd: a.cost_usd, minutes: seconds / 60, calls: a.tool_calls }, limits: a.agent_id === "main" ? null : mergeLimits(own, project) };
+  return { ...a, status, use: { usd: a.cost_usd, minutes: seconds / 60, calls: a.tool_calls }, limits: a.agent_id === "main" ? null : mergeLimits(own, project) };
 }

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
-import { doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
+import { STATUS, activityOf, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
 import { lanesOf, officeAt } from "../../ui/timeline/replay.js";
 import { Store } from "../../src/store.js";
 import type { AgentEvent, EventType } from "../../src/events/normalize.js";
@@ -87,7 +87,7 @@ test("replay shows the same office the server stored, at every step", () => {
   for (const e of DAY) {
     store.record(e, null);
     if (e.decision === "stop") store.markStopped(e.session_id, e.agent_id); // as the server does
-    const [saved] = store.project("shop").sessions, [replayed] = officeAt(DAY, e.ts).sessions;
+    const [saved] = store.project("shop", 300, 0, e.ts).sessions, [replayed] = officeAt(DAY, e.ts).sessions;
     assert.deepEqual(replayed.agents.map(pick).sort(byId), saved.agents.map(pick).sort(byId), `after ${e.type} at ${e.ts}`);
     assert.deepEqual([replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.task, saved.ended, saved.started, saved.last_seen]);
   }
@@ -124,4 +124,35 @@ test("a finished agent stays finished in replay and on the timeline", () => {
 test("an agent that went silent doesn't look busy forever", () => {
   const [lane] = lanesOf([ev(100, "tool_call", { tool: "Bash" })], 100 + 6 * 3600);
   assert.equal(lane.segments[0].to, 100 + 15 * 60);
+});
+
+test("replay and the server agree on who has no news", () => {
+  const store = new Store(":memory:"), lost = DAY.filter((e) => e.type !== "agent_stop" && e.type !== "session_end" && e.ts < 141);
+  for (const e of lost) {
+    store.record(e, null);
+    if (e.decision === "stop") store.markStopped(e.session_id, e.agent_id); // as the server does
+  }
+  for (const wait of [0, 599, 600, 601, 1200, 86400]) {
+    const now = 134 + wait, status = (d: any) => d.sessions[0].agents.map((a: any) => `${a.agent_id} ${a.status}`).sort();
+    if (now < lost.at(-1)!.ts) continue; // the server only knows the present
+    assert.deepEqual(status(officeAt(lost, now)), status(store.project("shop", 300, 0, now)), `${wait}s after its last step`);
+  }
+  const a1 = (now: number) => officeAt(lost, now).sessions[0].agents.find((a: any) => a.agent_id === "a1");
+  assert.deepEqual([134 + 600, 134 + 601].map((t) => a1(t).status), ["running", "quiet"]);
+});
+
+test("a sub-agent without news isn't called working or finished", () => {
+  const a = { agent_id: "a1", status: "quiet", last_type: "tool_call", last_tool: "Bash", last_summary: "make", last_seen: 1000 };
+  assert.equal(activityOf(a), "quiet");
+  assert.equal(doingNow(a, 1000 + 12 * 60 + 5), "No news for 12 min. Last: $ make");
+  assert.equal(doingNow(a, 1000 + 3 * 3600), "No news for 3 h. Last: $ make");
+  assert.equal(STATUS.quiet, "No news");
+});
+
+test("on the timeline, a sub-agent's last step ends where its news does", () => {
+  const step = ev(100, "tool_call", { agent_id: "a1", tool: "Bash" });
+  const [lost] = lanesOf([step], 100 + 6 * 3600);
+  assert.deepEqual([lost.segments[0].to, lost.live], [100 + 10 * 60, false]);
+  const [built] = lanesOf([step, ev(100 + 12 * 60, "tool_result", { agent_id: "a1", tool: "Bash" })], 100 + 12 * 60);
+  assert.equal(built.segments[0].to, 100 + 12 * 60, "a long command that did finish is shown in full");
 });

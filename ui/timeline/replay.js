@@ -7,6 +7,10 @@ const statusAfter = (ev) => (ev.type === "loop" && ev.decision !== "deny" ? "wai
 /** A result can arrive after its agent has finished. That's not new work. */
 const isLate = (ev, finished) => finished && (ev.type === "tool_result" || ev.type === "tool_error");
 
+/** Seconds a working sub-agent may be silent before it has "no news". The same number as in src/store.ts. */
+export const QUIET_AFTER = 10 * 60;
+const statusAt = (a, now) => (a.status === "running" && a.agent_id !== "main" && now - a.last_seen > QUIET_AFTER ? "quiet" : a.status);
+
 /** An empty office: session id -> { session, agents: Map }. */
 export const emptyState = () => new Map();
 
@@ -46,7 +50,7 @@ export function applyEvent(state, ev) {
 export function toDetail(state, now, events = []) {
   return {
     now, approvals: [], events,
-    sessions: [...state.values()].map(({ session, agents }) => ({ ...session, agents: [...agents.values()] })).sort((a, b) => b.last_seen - a.last_seen),
+    sessions: [...state.values()].map(({ session, agents }) => ({ ...session, agents: [...agents.values()].map((a) => ({ ...a, status: statusAt(a, now) })) })).sort((a, b) => b.last_seen - a.last_seen),
   };
 }
 
@@ -74,9 +78,9 @@ const MAX_OPEN = 15 * 60;
  */
 export function lanesOf(events, now) {
   const lanes = new Map(), ended = new Map();
-  const close = (lane, ts) => {
+  const close = (lane, ts, max = MAX_OPEN) => {
     if (!lane.open) return;
-    const to = Math.min(ts, lane.open.from + MAX_OPEN);
+    const to = Math.min(ts, lane.open.from + max);
     if (to > lane.open.from) lane.segments.push({ ...lane.open, to });
     lane.open = null;
   };
@@ -100,8 +104,9 @@ export function lanesOf(events, now) {
     lane.open = { from: ev.ts, group, ev };
   }
   for (const lane of lanes.values()) {
-    if (lane.open) lane.live = now - lane.open.from < MAX_OPEN;
-    close(lane, now);
+    const max = lane.agent_id === "main" || lane.open?.group === "wait" ? MAX_OPEN : QUIET_AFTER;
+    if (lane.open) lane.live = now - lane.open.from < max;
+    close(lane, now, max);
     delete lane.open;
     delete lane.finished;
     if (lane.segments.length) lane.to = Math.max(lane.to, lane.segments.at(-1).to);

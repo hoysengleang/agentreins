@@ -25,8 +25,8 @@ function teamBlock(s, now) {
     h("h2", { title: `Team ${s.session_id.slice(0, 8)}` }, teamTitle(s)),
     h("p", { class: "team-sub" }, s.source === "codex" ? "Codex. " : null, s.ended ? `Closed ${ago(now - s.ended)}` : busy ? `${busy} working, started ${ago(now - s.started)}` : `On a break since ${clock(s.last_seen)}`),
     state.replay ? null : moneyRow(s),
-    h("ul", { class: "roster" }, on.map((a) => person(s, a))),
-    done.length ? h("details", { class: "done" }, h("summary", {}, `${done.length} finished`), h("ul", { class: "roster" }, done.map((a) => person(s, a)))) : null,
+    h("ul", { class: "roster" }, on.map((a) => person(s, a, now))),
+    done.length ? h("details", { class: "done" }, h("summary", {}, `${done.length} finished`), h("ul", { class: "roster" }, done.map((a) => person(s, a, now)))) : null,
     !state.replay && !s.ended && busy ? h("div", { class: "team-foot" }, s.stop_requested
       ? [h("span", { class: "pending" }, "Stopping at each agent's next step"), h("button", { type: "button", class: "btn sm", "data-act": "unstop", "data-session": s.session_id }, "Cancel")]
       : h("button", { type: "button", class: "btn sm danger", "data-act": "stop", "data-session": s.session_id, title: "Every agent in this team stops at its next step" }, icon("stop"), "Stop team")) : null);
@@ -47,14 +47,14 @@ function moneyRow(s) {
     s.budget_usd != null ? h("div", { class: "meter", role: "progressbar", "aria-label": "Budget spent", "aria-valuenow": Math.round(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })) : null);
 }
 
-function person(s, a) {
-  const key = keyOf(s, a), share = state.replay || !(a.status === "running" || a.status === "waiting") ? null : limitShare(a), active = !state.replay && !s.ended && (a.status === "running" || a.status === "waiting"), stopping = a.stop_requested || s.stop_requested;
+function person(s, a, now) {
+  const key = keyOf(s, a), share = state.replay || !["running", "waiting", "quiet"].includes(a.status) ? null : limitShare(a), active = !state.replay && !s.ended && ["running", "waiting", "quiet"].includes(a.status), stopping = a.stop_requested || s.stop_requested;
   return h("li", { "data-key": key },
     h("button", { type: "button", class: "who " + a.status, "data-act": "pick", "data-agent": key, "aria-pressed": String(state.selected === key) },
       h("span", { class: "face" }, face(s, a)),
       h("span", { class: "who-text" },
         h("span", { class: "who-name" }, h("b", {}, roleName(a)), nameOf(s, a), a.status === "waiting" ? h("em", {}, "needs you") : null),
-        h("span", { class: "who-doing" }, active && stopping ? "Stopping at the next step" : doingNow(a)),
+        h("span", { class: "who-doing" }, active && stopping ? "Stopping at the next step" : doingNow(a, now)),
         share ? h("span", { class: "leash " + limitTone(share), title: `${Math.round(share * 100)}% of its limit used` }, h("i", { style: `width:${Math.min(100, share * 100)}%` })) : null)),
     active && !stopping ? h("button", { type: "button", class: "stop-one", "data-act": "stop", "data-session": s.session_id, "data-id": a.agent_id, "aria-label": `Stop ${roleName(a)} ${nameOf(s, a) ?? ""}`, title: "Stop at the next step" }, icon("stop")) : null);
 }

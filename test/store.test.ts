@@ -12,8 +12,8 @@ function ev(type: EventType, extra: Partial<AgentEvent> = {}): AgentEvent {
 const cost = (session_id: string, cost_usd: number, agent_id = "main") => ({
   session_id, agent_id, model: "claude-sonnet-5", cost_usd, input_tokens: 10, output_tokens: 2, cache_read_tokens: 1, cache_creation_tokens: 0,
 });
-const agent = (s: Store, agent_id = "main", session_id = "s1") =>
-  s.project("shop").sessions.find((x) => x.session_id === session_id)!.agents.find((a) => a.agent_id === agent_id)!;
+const agent = (s: Store, agent_id = "main", session_id = "s1", now?: number) =>
+  s.project("shop", 300, 0, now).sessions.find((x) => x.session_id === session_id)!.agents.find((a) => a.agent_id === agent_id)!;
 
 test("recording events keeps session and agent rows up to date", () => {
   const s = new Store(":memory:");
@@ -63,9 +63,59 @@ test("a result that arrives after a sub-agent finished doesn't wake it up", () =
 
   // sent back to work: that does wake it, and the time in between isn't counted
   s.record(ev("tool_call", { ...who, ts: 2_000, tool: "Read" }), null);
-  assert.equal(agent(s, "a1").status, "running");
+  assert.equal(agent(s, "a1", "s1", 2_001).status, "running");
   s.record(ev("agent_stop", { ...who, ts: 2_060 }), null);
   assert.equal(agent(s, "a1").use.minutes, 3);
+});
+
+// ---------- a sub-agent that goes silent ----------
+
+const MIN = 60, who = { agent_id: "a1", agent_type: "Explore" };
+/** A sub-agent that has worked for one minute; its last step is over. */
+function silent(): Store {
+  const s = new Store(":memory:");
+  s.record(ev("prompt", { ts: 0 }), null);
+  s.record(ev("agent_start", { ...who, ts: 0 }), null);
+  s.record(ev("tool_call", { ...who, ts: 30, tool: "Read" }), null);
+  s.record(ev("tool_result", { ...who, ts: MIN, tool: "Read" }), null);
+  return s;
+}
+const at = (s: Store, now: number, id = "a1") => { const a = agent(s, id, "s1", now); return [a.status, a.use.minutes]; };
+
+test("a sub-agent whose finish never arrives has no news, and its clock stands still", () => {
+  const s = silent(); // SubagentStop is lost
+  assert.deepEqual(at(s, 11 * MIN), ["running", 11], "ten quiet minutes are still work");
+  assert.deepEqual(at(s, 11 * MIN + 1), ["quiet", 11]);
+  assert.deepEqual(at(s, 24 * 60 * MIN), ["quiet", 11], "a day later");
+  assert.equal(s.projects(11 * MIN)[0].running_agents, 2);
+  assert.equal(s.projects(24 * 60 * MIN)[0].running_agents, 1, "only the lead");
+
+  s.record(ev("agent_stop", { ...who, ts: 60 * MIN }), null); // the finish was only very late
+  assert.deepEqual(at(s, 24 * 60 * MIN), ["done", 11]);
+});
+
+test("a long command has no news either, but its time counts once the result is in", () => {
+  const s = silent();
+  s.record(ev("tool_call", { ...who, ts: 2 * MIN, tool: "Bash", summary: "make" }), null);
+  assert.deepEqual(at(s, 30 * MIN), ["quiet", 12]);
+  s.record(ev("tool_result", { ...who, ts: 32 * MIN, tool: "Bash" }), null);
+  assert.deepEqual(at(s, 32 * MIN), ["running", 32]);
+});
+
+test("a sub-agent that comes back is working again, and the silence isn't held against its limit", () => {
+  const s = silent();
+  assert.equal(s.agent("s1", "a1", "shop", 60 * MIN)!.use.minutes, 11, "what the limit is checked against as it returns");
+  s.record(ev("tool_call", { ...who, ts: 60 * MIN, tool: "Read" }), null);
+  assert.deepEqual(at(s, 62 * MIN), ["running", 13]);
+});
+
+test("only a working sub-agent can go quiet", () => {
+  const s = silent(), day = 24 * 60 * MIN;
+  assert.equal(at(s, day, "main")[0], "running", "a lead is silent for as long as its team works");
+  s.record(ev("permission", { ...who, ts: 2 * MIN, tool: "Bash" }), null);
+  assert.deepEqual(at(s, day), ["waiting", 2], "it's waiting for you, and that's news enough");
+  s.markStopped("s1", "a1");
+  assert.equal(at(s, day)[0], "stopped");
 });
 
 test("'stopped' sticks until a new prompt", () => {

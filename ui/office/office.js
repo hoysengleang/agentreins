@@ -179,7 +179,7 @@ export class Office {
       return "desk";
     }
     if (a.status === "waiting") return "ask";
-    if (a.status === "running") return "desk";
+    if (a.status === "running" || a.status === "quiet") return "desk";
     if (a.status === "stopped") return age < 300 ? "desk" : null;
     if (a.status === "done") return age < 180 ? "lounge" : null;
     return null;
@@ -556,7 +556,7 @@ export class Office {
   drawDeskGroup(V, d, t, seatedAt) {
     const occ = d.agent ? seatedAt.get(d.session.session_id + ":" + d.agent.agent_id) : null;
     const a = occ?.agent;
-    const screen = occ ? activityOf(a) : d.agent ? (d.away ? "wait" : "saver") : "off";
+    const screen = occ ? (a.status === "quiet" ? "saver" : activityOf(a)) : d.agent ? (d.away ? "wait" : "saver") : "off";
     softShadow(V, d.x, d.y, d.w, d.d, 0.18);
     drawDesk(V, d.x, d.y, { w: d.w, d: d.d, lead: d.lead, screen, t });
     drawDeskProps(V, d.x, d.y, d.w, d.d, d.seed);
@@ -620,7 +620,7 @@ export class Office {
     // speech bubbles only when they matter: someone needs you, or you point at them
     if (!pointed && !waiting) return;
     const who = [roleName(a), this.names.get(e.key)].filter(Boolean).join(" ");
-    const text = moving && !waiting ? "On the way" : inLounge ? doingNow(a) : doing(a);
+    const text = moving && !waiting ? "On the way" : inLounge ? doingNow(a, this.now()) : doing(a, this.now());
     this.bubble(e.key, fit(text, 42), hx, moving ? hy + U * 0.3 : hy - r - 3, waiting, pointed ? who : null, ink);
   }
 

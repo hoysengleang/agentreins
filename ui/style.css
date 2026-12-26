@@ -178,7 +178,7 @@ code, pre { font-family: var(--mono); font-size: 12px; }
 .who-name b { color: var(--ink); font-weight: 600; }
 .who-name em { margin-left: auto; font-style: normal; font-weight: 600; color: var(--amber-ink); }
 .who-doing { display: block; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.done .who-doing, .idle .who-doing { color: var(--ink-3); }
+.done .who-doing, .idle .who-doing, .quiet .who-doing { color: var(--ink-3); }
 .stop-one { position: absolute; right: 6px; top: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); color: var(--stop); opacity: 0; }
 .roster li:hover .stop-one, .stop-one:focus-visible, .roster li:focus-within .stop-one { opacity: 1; }
 .stop-one:hover { background: var(--stop-soft); border-color: var(--stop); }

@@ -61,7 +61,7 @@ export function limitShare(a) {
 /** The limit tone: fine, close (told to wrap up at 80%), or reached. */
 export const limitTone = (share) => (share >= 1 ? "over" : share >= 0.8 ? "near" : "ok");
 
-export const STATUS = { running: "Working", waiting: "Needs you", idle: "On a break", done: "Finished", stopped: "Stopped" };
+export const STATUS = { running: "Working", quiet: "No news", waiting: "Needs you", idle: "On a break", done: "Finished", stopped: "Stopped" };
 
 /** The kind of work a tool does. */
 export function kindOfTool(t) {
@@ -80,6 +80,7 @@ export function kindOfTool(t) {
 export function activityOf(agent) {
   if (agent.status === "stopped") return "stop";
   if (agent.status === "waiting") return "wait";
+  if (agent.status === "quiet") return "quiet";
   if (agent.last_type === "prompt") return "think";
   return kindOfTool(agent.last_tool);
 }
@@ -89,8 +90,8 @@ function basename(s) {
   return m ? m[1] : String(s ?? "");
 }
 
-/** One short line about what an agent is doing now. */
-export function doing(a) {
+/** One short line about what an agent is doing at `now`, in seconds. */
+export function doing(a, now) {
   const s = a.last_summary ?? "";
   switch (activityOf(a)) {
     case "terminal": return "$ " + s;
@@ -102,16 +103,20 @@ export function doing(a) {
     case "plan": return "Planning";
     case "wait": return (a.last_type === "loop" ? "Going in circles: " : "Needs your OK: ") + [a.last_tool, s].filter(Boolean).join(" ");
     case "stop": return "Stopped";
+    case "quiet": { // not "working", not "finished": nobody knows
+      const min = Math.floor((now - a.last_seen) / 60);
+      return `No news for ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h`}. Last: ${doing({ ...a, status: "running" })}`;
+    }
     case "think": return "Thinking";
     default: return [a.last_tool ?? "Working", s].filter(Boolean).join(" ");
   }
 }
 
 /** The same, for someone who may be off work. */
-export function doingNow(a) {
+export function doingNow(a, now) {
   if (a.status === "idle") return "Waiting for your next prompt";
   if (a.status === "done") return "Finished";
-  return doing(a);
+  return doing(a, now);
 }
 
 const WHAT = {

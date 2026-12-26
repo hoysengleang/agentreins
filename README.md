@@ -77,6 +77,7 @@ A small test with a small model. Setup, more results and how to repeat it: [docs
 | Ring that fills up | How much of its limit an agent has used |
 | Raised hand, amber ring | Has a question for you |
 | Grey, red ring | Stopped |
+| Clock badge | No news for 10 minutes: a long command, or its finish got lost. Its minutes stand still |
 | On the sofa | Waiting for your next prompt |
 
 Also there: a timeline you can replay, a searchable log, hiring sub-agents (writes `.claude/agents/<name>.md`), desktop alerts, day and night.
