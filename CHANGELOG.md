@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6 (2026-12-28)
+
+- **Codex agents show tokens and an estimated cost,** at their desks, on their cards and per team. A `~` marks an estimate: tokens at OpenAI's API prices, not your bill. A model without a known price shows its tokens only.
+- Dollar limits and budgets work for Codex as a warning. An estimate never stops anyone.
+- To count tokens, agentreins now reads the session logs of the Codex agents it watches. It keeps the numbers and the model name, nothing else.
+- Hiring an agent whose name is already taken in a subfolder is refused. Before, Claude Code went on using the old one.
+
 ## 0.1.5 (2026-12-28)
 
 - **Every desk shows what its agent spent.** The amount changes color from 80% of the agent's dollar limit. Needs `cost on`. Not for Codex yet. Thanks to a reader on dev.to for the idea.

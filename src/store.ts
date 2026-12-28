@@ -49,8 +49,14 @@ export type SessionRow = {
   budget_usd: number | null;
 };
 
-/** A session as the page sees it. `task` is its first prompt still in the history: what the team is called. */
-export type TeamRow = SessionRow & { task: string | null };
+/**
+ * A session as the page sees it. `task` is its first prompt still in the history: what the team is called.
+ * `estimated`: its dollars are worked out from tokens (Codex), so they may warn but never stop anyone.
+ */
+export type TeamRow = SessionRow & { task: string | null; estimated: boolean };
+
+/** Codex doesn't say what a request costs. See events/codex-usage.ts. */
+const isEstimated = (source: string | null | undefined) => source === "codex";
 
 /** Seconds a working sub-agent may be silent before it has "no news". The single source of truth: served to the page in /api/project, where ui/timeline/replay.js reads it. */
 export const QUIET_AFTER = 10 * 60;
@@ -59,7 +65,7 @@ export const QUIET_AFTER = 10 * 60;
  * An agent as the page sees it. `limits` is null for the lead, whose brake is the team budget. "quiet" is never
  * stored: it's a working sub-agent that hasn't been heard from. It may be busy with a long command, or its finish got lost.
  */
-export type AgentView = Omit<AgentRow, "status"> & { status: AgentStatus | "quiet"; limits: Limits | null; use: Use };
+export type AgentView = Omit<AgentRow, "status"> & { status: AgentStatus | "quiet"; limits: Limits | null; use: Use; estimated: boolean };
 
 export type ProjectRow = {
   project: string;
@@ -299,6 +305,21 @@ export class Store {
     this.sql(`UPDATE sessions SET cost_usd = cost_usd + ? WHERE session_id = ?`).run(c.cost_usd, c.session_id);
   }
 
+  /** Set an agent's totals so far, for a source that counts up by itself. Returns false if nothing changed. */
+  setUsage(c: CostRecord): boolean {
+    return this.together(() => {
+      const a = this.sql(`SELECT cost_usd FROM agents WHERE session_id = ? AND agent_id = ?`).get(c.session_id, c.agent_id) as { cost_usd: number } | undefined;
+      if (!a) return false;
+      const r = this.sql(
+        `UPDATE agents SET model = COALESCE(?1, model), cost_usd = ?2, input_tokens = ?3, output_tokens = ?4, cache_read_tokens = ?5, cache_creation_tokens = ?6
+         WHERE session_id = ?7 AND agent_id = ?8 AND (cost_usd != ?2 OR input_tokens != ?3 OR output_tokens != ?4 OR cache_read_tokens != ?5 OR model IS NOT COALESCE(?1, model))`,
+      ).run(c.model ?? null, c.cost_usd, c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, c.session_id, c.agent_id);
+      if (!Number(r.changes)) return false;
+      this.sql(`UPDATE sessions SET cost_usd = (SELECT SUM(cost_usd) FROM agents WHERE session_id = ?1) WHERE session_id = ?1`).run(c.session_id);
+      return true;
+    });
+  }
+
   /** The limits every sub-agent in a project works under, unless it has its own. */
   projectLimits(project: string): Limits {
     const r = this.sql(`SELECT usd, minutes, calls FROM limits WHERE project = ?`).get(project) as Limits | undefined;
@@ -331,7 +352,7 @@ export class Store {
 
   agent(session_id: string, agent_id: string, project: string, now: number): AgentView | undefined {
     const a = this.sql(`SELECT * FROM agents WHERE session_id = ? AND agent_id = ?`).get(session_id, agent_id) as AgentRow | undefined;
-    return a && view(a, this.projectLimits(project), now);
+    return a && view(a, this.projectLimits(project), now, isEstimated(this.session(session_id)?.source));
   }
 
   setBudget(session_id: string, usd: number | null): boolean {
@@ -339,12 +360,12 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
-  /** Returns the budget if this session has spent at least that much, else null. */
+  /** Returns the budget if this session has spent at least that much, else null. Never for estimated dollars. */
   overBudget(session_id: string): number | null {
-    const s = this.sql(`SELECT cost_usd, budget_usd FROM sessions WHERE session_id = ?`).get(session_id) as
-      | { cost_usd: number; budget_usd: number | null }
+    const s = this.sql(`SELECT source, cost_usd, budget_usd FROM sessions WHERE session_id = ?`).get(session_id) as
+      | { source: string | null; cost_usd: number; budget_usd: number | null }
       | undefined;
-    return s && s.budget_usd != null && s.cost_usd >= s.budget_usd ? s.budget_usd : null;
+    return s && !isEstimated(s.source) && s.budget_usd != null && s.cost_usd >= s.budget_usd ? s.budget_usd : null;
   }
 
   /** Is a stop pending for this agent, either for the agent itself or its whole session? */
@@ -421,14 +442,14 @@ export class Store {
         `SELECT s.*, (SELECT summary FROM events e WHERE e.session_id = s.session_id AND e.type = 'prompt' AND e.summary IS NOT NULL ORDER BY e.id LIMIT 1) AS task
          FROM sessions s WHERE s.project = ? ORDER BY s.last_seen DESC LIMIT 12`,
       )
-      .all(project) as TeamRow[];
+      .all(project) as Omit<TeamRow, "estimated">[];
     const bySession = new Map<string, AgentView[]>();
     if (sessions.length) {
-      const ids = sessions.map((s) => s.session_id);
+      const ids = sessions.map((s) => s.session_id), estimated = new Map(sessions.map((s) => [s.session_id, isEstimated(s.source)]));
       for (const a of this.sql(`SELECT * FROM agents WHERE session_id IN (${ids.map(() => "?").join(",")}) ORDER BY started`).all(...ids) as AgentRow[]) {
         let list = bySession.get(a.session_id);
         if (!list) bySession.set(a.session_id, (list = []));
-        list.push(view(a, limits, now));
+        list.push(view(a, limits, now, estimated.get(a.session_id)!));
       }
     }
     const events = after > 0
@@ -436,7 +457,7 @@ export class Store {
       : this.sql(`SELECT * FROM events WHERE project = ? AND id > ? ORDER BY id DESC LIMIT ?`).all(project, after, eventLimit);
     return {
       limits,
-      sessions: sessions.map((s) => ({ ...s, agents: bySession.get(s.session_id) ?? [] })),
+      sessions: sessions.map((s): TeamRow & { agents: AgentView[] } => ({ ...s, estimated: isEstimated(s.source), agents: bySession.get(s.session_id) ?? [] })),
       events,
       has_more: after > 0 && events.length === eventLimit,
     };
@@ -460,10 +481,10 @@ function agentStatus(ev: AgentEvent, before?: AgentStatus): AgentStatus {
   return "running";
 }
 
-function view(a: AgentRow, project: Limits, now: number): AgentView {
+function view(a: AgentRow, project: Limits, now: number, estimated: boolean): AgentView {
   const newsUntil = a.agent_id === "main" ? Infinity : a.last_seen + QUIET_AFTER;
   const status = a.status === "running" && now > newsUntil ? "quiet" : a.status;
   const seconds = Math.max(0, (a.idle_since ?? Math.min(now, newsUntil)) - a.started - a.idle_s);
   const own = { usd: a.limit_usd, minutes: a.limit_minutes, calls: a.limit_calls };
-  return { ...a, status, use: { usd: a.cost_usd, minutes: seconds / 60, calls: a.tool_calls }, limits: a.agent_id === "main" ? null : mergeLimits(own, project) };
+  return { ...a, status, estimated, use: { usd: a.cost_usd, minutes: seconds / 60, calls: a.tool_calls }, limits: a.agent_id === "main" ? null : mergeLimits(own, project) };
 }

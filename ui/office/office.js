@@ -2,7 +2,7 @@ import { View, shade, floorRect, floorEllipse, floorArc, rrect, COLORS, softShad
 import { lookFor, drawPerson, drawBadge } from "./people.js";
 import { drawDesk, drawChairSeat, drawChairBack, drawPlant, drawSofa, drawCoffeeTable, drawCoffeeMachine, drawBookshelf, drawFloorLamp, drawDeskProps } from "./furniture.js";
 import { drawWallTV, drawWallClock, drawWindow, skyAt, drawWallBoard, drawDoor, planks, sunPool, wainscot, drawPainting, drawSlab, drawNight } from "./room.js";
-import { roleName, teamNames, teamTitle, activityOf, doing, doingNow, limitShare, limitTone, money, deskSpend } from "../lib/labels.js";
+import { roleName, teamNames, teamTitle, activityOf, doing, doingNow, limitShare, limitTone, money, spent, deskSpend } from "../lib/labels.js";
 
 // Floor plan, in metres.
 const WALL_H = 2.6;
@@ -536,8 +536,8 @@ export class Office {
   drawSign(V, p, ink) {
     const s = p.s, over = s.budget_usd != null && s.cost_usd >= s.budget_usd;
     const busy = s.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
-    const spend = s.cost_usd > 0 || s.budget_usd != null ? money(s.cost_usd) + (s.budget_usd != null ? " of " + money(s.budget_usd) : "") : null;
-    const x = p.x + 0.36, y = p.y + p.d - 0.32, note = s.stop_requested ? "Stopping" : over ? "Budget spent" : busy ? `${busy} working` : "On a break";
+    const spend = s.cost_usd > 0 || s.budget_usd != null ? spent(s.cost_usd, s.estimated) + (s.budget_usd != null ? " of " + money(s.budget_usd) : "") : null;
+    const x = p.x + 0.36, y = p.y + p.d - 0.32, note = s.stop_requested ? "Stopping" : over ? (s.estimated ? "Over budget" : "Budget spent") : busy ? `${busy} working` : "On a break";
     floorText(V, [note, spend].filter(Boolean).join("  ·  "), x, y, { size: 0.27, maxW: p.w - 0.7, color: ink.signSub, font: "500", family: SANS });
     floorText(V, teamTitle(s), x, y - 0.4, { size: 0.42, maxW: p.w - 0.7, color: ink.sign, family: SERIF });
   }

@@ -47,10 +47,19 @@ export type LimitStep = { do: "advise" | "deny" | "stop"; stage: number; text: s
 /**
  * What to do when a sub-agent wants to use another tool. It's told to wrap up near the limit and to report at the
  * limit. It's stopped only if it ignores that twice: an agent that's cut off can't hand over what it found.
+ * When its dollars are an `estimate`, they only get it told to wrap up: a guess shouldn't end anyone's work.
  */
-export function limitStep(use: Use, limits: Limits, stage: number, told: number | null, now: number): LimitStep | null {
-  const near = nearestLimit(use, limits);
-  if (!near || near.share < WRAP_UP_AT) return null;
+export function limitStep(use: Use, limits: Limits, stage: number, told: number | null, now: number, estimate = false): LimitStep | null {
+  const near = nearestLimit(use, estimate ? { ...limits, usd: null } : limits);
+  if (!near || near.share < WRAP_UP_AT) {
+    const guess = estimate && stage < LimitTalk.wrapUp ? nearestLimit(use, { ...NO_LIMITS, usd: limits.usd }) : null;
+    if (!guess || guess.share < WRAP_UP_AT) return null;
+    const pct = Math.floor(guess.share * 100);
+    return {
+      do: "advise", stage: LimitTalk.wrapUp, note: `Told to wrap up: about ${pct}% of ${guess.text} used (estimate)`,
+      text: `By an estimate, you have used ${pct}% of the limit the user set for you (${guess.text}). Finish the most important part now, then report back.`,
+    };
+  }
   if (near.share < 1) {
     if (stage >= LimitTalk.wrapUp) return null;
     const pct = Math.floor(near.share * 100);

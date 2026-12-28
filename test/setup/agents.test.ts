@@ -51,6 +51,16 @@ test("hiring never overwrites an existing agent", () => {
   assert.match(readFileSync(join(dir, ".claude", "agents", "test-writer.md"), "utf8"), /focused unit tests/);
 });
 
+test("a name taken in the folder Claude Code runs in is refused, even though the new file would go to the repo root", () => {
+  const root = tempDir(), sub = join(root, "packages", "web"), agents = join(sub, ".claude", "agents");
+  mkdirSync(join(root, ".git"));
+  mkdirSync(agents, { recursive: true });
+  writeFileSync(join(agents, "mine.md"), "---\nname: test-writer\ndescription: The one already here.\n---\n\nHi.\n");
+  assert.deepEqual(hireAgent(sub, good), { ok: false, status: 409, error: "An agent named test-writer already exists in this project." });
+  assert.equal(existsSync(join(root, ".claude")), false, "nothing was written");
+  assert.ok(hireAgent(sub, { ...good, name: "other-writer" }).ok);
+});
+
 test("hiring checks every field", () => {
   const dir = tempDir();
   const status = (body: object) => {

@@ -1,6 +1,6 @@
 // The top bar: projects, totals, day or night, alerts. And the strip that says "Replay" or "Demo".
 import { h, icon, render, $ } from "../lib/dom.js";
-import { clock, money } from "../lib/labels.js";
+import { clock, spent } from "../lib/labels.js";
 import { state } from "../state.js";
 import { demo } from "../api.js";
 
@@ -10,8 +10,9 @@ export function renderBar() {
     p.waiting_agents ? h("span", { class: "n warn" }, p.waiting_agents === 1 ? "1 needs you" : `${p.waiting_agents} need you`)
       : p.running_agents ? h("span", { class: "n", title: "Agents working" }, p.running_agents) : null)) : null);
   const live = (state.detail?.sessions ?? []).filter((s) => !s.ended), agents = live.flatMap((s) => s.agents);
-  const working = agents.filter((a) => a.status === "running").length, spend = (state.detail?.sessions ?? []).reduce((n, s) => n + (s.cost_usd || 0), 0);
-  render($("sum"), state.detail ? [h("span", {}, h("b", {}, working), " working"), spend > 0 ? h("span", { title: "Spent by the teams listed here" }, h("b", {}, money(spend)), " spent") : null] : null);
+  const working = agents.filter((a) => a.status === "running").length, teams = state.detail?.sessions ?? [];
+  const spend = teams.reduce((n, s) => n + (s.cost_usd || 0), 0), estimated = teams.some((s) => s.estimated && s.cost_usd);
+  render($("sum"), state.detail ? [h("span", {}, h("b", {}, working), " working"), spend > 0 ? h("span", { title: "Spent by the teams listed here" + (estimated ? ". Codex dollars are estimates." : "") }, h("b", {}, spent(spend, estimated)), " spent") : null] : null);
   const night = document.documentElement.dataset.theme === "night";
   render($("themeBtn"), icon(night ? "sun" : "moon"));
   $("themeBtn").setAttribute("aria-label", night ? "Switch to day" : "Switch to night");

@@ -40,6 +40,8 @@ export const teamTitle = (s) => s.task || `Team ${s.session_id.slice(0, 4)}`;
 
 /** Dollars with enough decimals that small amounts don't show as $0.00. */
 export const money = (n) => (n ? "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4) : "$0");
+/** The same, with a ~ when the dollars are an estimate (Codex). */
+export const spent = (n, estimated) => (n && estimated ? "~" : "") + money(n);
 export const tokens = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
 export const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
 export const ago = (sec) => (sec < 60 ? "just now" : sec < 3600 ? `${Math.round(sec / 60)} min ago` : sec < 86400 ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 86400)} d ago`);
@@ -60,11 +62,16 @@ export function limitShare(a) {
 }
 /** The limit tone: fine, close (told to wrap up at 80%), or reached. */
 export const limitTone = (share) => (share >= 1 ? "over" : share >= 0.8 ? "near" : "ok");
-/** What an agent has spent, for its desk: whole cents, because space is tight. Null when no cost is known (cost tracking off, Codex, replay). */
+/** Every token an agent used, cached ones included. */
+export const allTokens = (a) => (a.input_tokens || 0) + (a.output_tokens || 0) + (a.cache_read_tokens || 0) + (a.cache_creation_tokens || 0);
+/**
+ * What an agent has spent, for its desk: whole cents, because space is tight. Tokens instead when a Codex model has no
+ * known price. Null when nothing is known (cost tracking off, replay).
+ */
 export function deskSpend(a) {
-  if (!a?.cost_usd) return null;
+  if (!a?.cost_usd) return a?.estimated && allTokens(a) ? { text: tokens(allTokens(a)) + " tokens", tone: "ok" } : null;
   const limit = a.limits?.usd;
-  return { text: a.cost_usd < 0.01 ? "<$0.01" : "$" + a.cost_usd.toFixed(2), tone: limit ? limitTone(a.cost_usd / limit) : "ok" };
+  return { text: a.cost_usd >= 0.01 ? (a.estimated ? "~$" : "$") + a.cost_usd.toFixed(2) : a.estimated ? spent(a.cost_usd, true) : "<$0.01", tone: limit ? limitTone(a.cost_usd / limit) : "ok" };
 }
 
 export const STATUS = { running: "Working", quiet: "No news", waiting: "Needs you", idle: "On a break", done: "Finished", stopped: "Stopped" };
