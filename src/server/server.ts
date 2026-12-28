@@ -223,6 +223,7 @@ export function startServer(opts: ServerOptions) {
   const shutdown = () => {
     approvals.close(); // settle held questions so their hooks answer and the connections close
     pages.close();
+    hooks.close();
     server.close(() => {
       store.close();
       process.exit(0);

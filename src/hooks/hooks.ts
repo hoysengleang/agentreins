@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { STOPPED, type Approvals, type Question } from "./approvals.js";
 import { LoopWatch, limitStep, loopStep, loopText } from "./guard.js";
+import { CodexUsage } from "../events/codex-usage.js";
 import { costsFromOtlp, normalizeHook, type AgentEvent, type AgentTool } from "../events/normalize.js";
 import type { Pages } from "../server/pages.js";
 import { INTRO, fromUser, reply, stopStaysOn, type Verdict } from "./replies.js";
@@ -24,6 +25,11 @@ export class Hooks {
   private loops: LoopWatch;
   private lately = new Map<string, number>(); // event -> when it arrived
   private news = new Map<string, string[]>(); // sub-agent -> what its lead should hear when it reports back
+
+  /** Codex agents' tokens and estimated dollars, from Codex's own logs. */
+  private codex = new CodexUsage((totals) => {
+    if (this.store.setUsage(totals)) this.pages.send({ kind: "cost", session_id: totals.session_id });
+  });
 
   constructor(private store: Store, private pages: Pages, private approvals: Approvals, loop: number) {
     this.loops = new LoopWatch(loop);
@@ -60,11 +66,16 @@ export class Hooks {
     verdict ??= this.newsFor(ev, raw);
     if (isNew) verdict ??= { do: "advise", text: INTRO };
     this.save(ev, cwd, source);
+    if (source === "codex") this.codex.seen(ev, raw);
 
     if (!verdict && ev.type === "permission" && this.approvals.open) verdict = await this.askPermission(ev, raw, res, source);
     if (!verdict && ev.type === "loop") verdict = await this.askAboutLoop(ev, raw, res, source);
     if (verdict?.do === "stop") this.tellLead(ev, whyItEnded(verdict.text));
     return verdict && reply(source, ev.type === "loop" ? "tool_call" : ev.type, verdict);
+  }
+
+  close(): void {
+    this.codex.close();
   }
 
   /** Add up cost from a telemetry export, and stop teams that pass their budget. */
@@ -141,7 +152,7 @@ export class Hooks {
   private limitFor(ev: AgentEvent): Verdict | null {
     const a = this.store.agent(ev.session_id, ev.agent_id, ev.project, ev.ts);
     if (!a?.limits) return null;
-    const step = limitStep(a.use, a.limits, a.limit_stage, a.limit_told, ev.ts);
+    const step = limitStep(a.use, a.limits, a.limit_stage, a.limit_told, ev.ts, a.estimated);
     if (!step) return null;
     if (step.stage !== a.limit_stage) this.store.setLimitStage(ev.session_id, ev.agent_id, step.stage, ev.ts);
     ev.decision = step.do;

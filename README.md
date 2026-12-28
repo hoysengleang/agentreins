@@ -74,7 +74,7 @@ A small test with a small model. Setup, more results and how to repeat it: [docs
 | --- | --- |
 | Big desk | The lead: your Claude Code or Codex session |
 | Small desks, cord to the lead | Its sub-agents. The cord turns amber near a limit |
-| Label at a desk | Who sits there and what they spent (needs `cost on`) |
+| Label at a desk | Who sits there and what they spent (Claude Code needs `cost on`; `~` is an estimate) |
 | Ring that fills up | How much of its limit an agent has used |
 | Raised hand, amber ring | Has a question for you |
 | Grey, red ring | Stopped |
@@ -114,7 +114,8 @@ Installed it with `npm install -g agentreins-office`? Then the command is just `
 | --- | --- | --- |
 | Watch, timeline, replay | Yes | Yes |
 | Limits in minutes and tool calls, loop brake | Yes | Yes |
-| Limits in dollars, budgets, tokens | Yes, with `cost on` | Not yet: Codex doesn't report dollars, and its token counts aren't read yet |
+| Tokens and cost | Yes, with `cost on` | Yes. Dollars are an estimate |
+| Limits in dollars, budgets | Yes, with `cost on` | They only warn |
 | Stop | Ends the agent's turn | Refuses every further tool call |
 | Approve or deny | Yes | Yes |
 
@@ -130,6 +131,8 @@ Tested live with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also 
 
 One file: `~/.agentreins/agentreins.db`. Events older than 30 days are deleted at startup; delete the file to clear everything. agentreins never reads your Claude or Codex login.
 
+Codex's hooks carry no tokens, so agentreins reads them from the session logs of the agents it watches (`~/.codex/sessions`). Those logs also hold the conversation; only the numbers and the model name are kept.
+
 ## Good to know
 
 - A stop or a limit lands at the agent's next step, not in the middle of a command.
@@ -137,7 +140,7 @@ One file: `~/.agentreins/agentreins.db`. Events older than 30 days are deleted a
 - Hooks are small `curl` commands, so `curl` must be installed (macOS and Windows 10+ come with it).
 - Warnings on requests are simple pattern checks. No warning doesn't mean a command is safe.
 - Hooks don't say which sub-agent started which, so nested ones sit with the same team.
-- Costs are Claude Code's own estimates.
+- Costs are Claude Code's own estimates. For Codex, agentreins multiplies tokens by OpenAI's API prices ([the list](src/events/codex-usage.ts)). That isn't your bill: a ChatGPT plan is paid differently, and Fast mode's higher price isn't counted.
 
 ## Contributing
 

@@ -37,6 +37,17 @@ test("a sub-agent is told to wrap up, then to report, and only then stopped", ()
   assert.equal(limitStep(use(0, 0, 10), limits, LimitTalk.lastChance, 115, 120)!.do, "stop");
 });
 
+test("estimated dollars only warn, once; the other limits still hold", () => {
+  const limits = { usd: 1, minutes: null, calls: 10 };
+  const step = (usd: number, calls: number, stage: number) => limitStep(use(usd, 0, calls), limits, stage, null, 100, true);
+  assert.equal(step(0.7, 1, LimitTalk.nothing), null);
+  const warned = step(5, 1, LimitTalk.nothing)!;
+  assert.deepEqual([warned.do, warned.stage], ["advise", LimitTalk.wrapUp]);
+  assert.match(warned.text, /^By an estimate, you have used 500% of the limit/);
+  assert.equal(step(50, 1, LimitTalk.wrapUp), null, "never refused or stopped, however far past it");
+  assert.equal(step(5, 10, LimitTalk.wrapUp)!.do, "deny", "tool calls are counted, not guessed");
+});
+
 test("the same call again and again is counted, whatever happens in between", () => {
   const w = new LoopWatch(8), call = (tool: string, input: object) => w.count("s:a", tool, input);
   for (let i = 1; i <= 5; i++) {

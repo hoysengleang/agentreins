@@ -64,7 +64,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 Deferred on purpose. Do not start these until v0.1 is released or the owner re-scopes.
 
 - Ship gate (keep an agent working while tests fail)
-- Dollars for Codex (its hooks don't report cost)
+- Dollar limits that stop a Codex agent (its dollars are estimates, so they only warn)
 - Starting agents from the office
 - Model proxy for any OpenAI- or Anthropic-compatible client
 - Python / TypeScript SDK connector
@@ -77,7 +77,7 @@ Deferred on purpose. Do not start these until v0.1 is released or the owner re-s
 
 - ~~No automated tests.~~ Added 2026-12-21: `npm test` runs the tests with `node:test` (via `tsx`) over hooks, `init`/`remove`, `cost on`/`off`, hiring, the store, and the server's security checks, Stop, budgets and approvals. Since 2026-12-22 they also cover the page's labels, warnings, timeline and replay (replay is checked against the store after every event). Drawing and clicks are still checked by hand.
 - ~~Telemetry accepts http/json only.~~ Added 2026-12-21: http/protobuf and gzip are accepted too. The decoder is tested against a hand-encoded OTLP message and was checked against a live Claude Code 2.1.353 protobuf export on 2026-12-21; `cost on` still sets http/json.
-- Costs are Claude Code's own estimates.
+- Costs are Claude Code's own estimates. Codex: tokens from its session logs times a built-in price list (`src/events/codex-usage.ts`), marked `~`. Check the list when OpenAI changes prices or adds models.
 - Wardrobe choices don't follow the user across browsers.
 - `docs/Agent mission control research.md` still uses the old working name `agentgate`. It is a private planning note and is git-ignored.
 

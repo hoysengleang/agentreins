@@ -108,7 +108,8 @@ export function hireAgent(projectDir: string | null, body: any): { ok: true; fil
   const dir = join(root, ".claude", "agents");
   const file = join(dir, `${name}.md`);
   if (existsSync(file)) return { ok: false, status: 409, error: `${name} already exists. Pick another name.` };
-  if (scan(dir, "project").some((a) => a.name === name)) return { ok: false, status: 409, error: `An agent named ${name} already exists in this project.` };
+  // Any folder up to the root counts: Claude Code would go on using a nearer agent with the same name.
+  if (scanAll(ancestorsUpToRoot(projectDir), "project").some((a) => a.name === name)) return { ok: false, status: 409, error: `An agent named ${name} already exists in this project.` };
 
   const lines = ["---", `name: ${name}`, `description: ${JSON.stringify(description)}`];
   if (tools.length) lines.push(`tools: ${tools.join(", ")}`);

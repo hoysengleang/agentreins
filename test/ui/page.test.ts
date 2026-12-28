@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
-import { STATUS, activityOf, deskSpend, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
+import { STATUS, activityOf, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
 import { appendEvents, lanesOf, officeAt } from "../../ui/timeline/replay.js";
 import { QUIET_AFTER, Store } from "../../src/store.js";
 import type { AgentEvent, EventType } from "../../src/events/normalize.js";
@@ -65,6 +65,15 @@ test("a desk shows what its agent spent, and warns near its dollar limit", () =>
   assert.equal(deskSpend({ cost_usd: 0.6, limits })?.tone, "over");
   assert.equal(deskSpend({ cost_usd: 0, limits }), null, "no cost known: nothing, not $0");
   assert.equal(deskSpend(officeAt([ev(1, "tool_call")], 2, QUIET_AFTER).sessions[0].agents[0]), null, "replay doesn't know the cost");
+});
+
+test("Codex dollars are marked as an estimate, and tokens stand in when there is no price", () => {
+  const codex = { estimated: true, limits: null, input_tokens: 26_886, cache_read_tokens: 61_212, output_tokens: 354 };
+  assert.equal(deskSpend({ ...codex, cost_usd: 0.123 })?.text, "~$0.12");
+  assert.equal(deskSpend({ ...codex, cost_usd: 0.00703 })?.text, "~$0.0070", "under a cent it isn't rounded up");
+  assert.equal(deskSpend({ ...codex, cost_usd: 0 })?.text, "88.5k tokens");
+  assert.equal(deskSpend({ estimated: true, cost_usd: 0, limits: null }), null);
+  assert.deepEqual([spent(1.5, true), spent(1.5, false), spent(0, true)], ["~$1.50", "$1.50", "$0"]);
 });
 
 test("labels say what an agent is doing", () => {

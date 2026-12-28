@@ -1,6 +1,6 @@
 // Left side: each team, its people and its budget.
 import { h, icon, render, $ } from "../lib/dom.js";
-import { ago, clock, doingNow, limitShare, limitTone, money, roleName, teamTitle } from "../lib/labels.js";
+import { ago, clock, doingNow, limitShare, limitTone, money, roleName, spent, teamTitle } from "../lib/labels.js";
 import { state, keyOf, nameOf } from "../state.js";
 import { demo } from "../api.js";
 import { PORT, command, face } from "./parts.js";
@@ -14,7 +14,7 @@ export function renderTeams() {
   const open = sessions.filter((s) => !s.ended).slice(0, 8).sort((a, b) => b.started - a.started), closed = sessions.filter((s) => s.ended);
   render($("teams"), state.replay ? null : projectLimits(), open.map((s) => teamBlock(s, now)),
     closed.length ? h("details", { class: "closed", "data-key": "closed" }, h("summary", {}, `${closed.length} closed ${closed.length === 1 ? "team" : "teams"}`), closed.slice(0, 8).map((s) => teamBlock(s, now))) : null,
-    !state.replay && !demo && sessions.some((s) => s.source !== "codex") && !sessions.some((s) => s.cost_usd > 0) ? h("div", { class: "note", "data-key": "cost" }, h("p", {}, "To see tokens, cost and budgets here, run this and restart Claude Code:"), command("npx agentreins-office cost on" + PORT)) : null);
+    !state.replay && !demo && sessions.some((s) => !s.estimated) && !sessions.some((s) => !s.estimated && s.cost_usd > 0) ? h("div", { class: "note", "data-key": "cost" }, h("p", {}, "To see tokens, cost and budgets here, run this and restart Claude Code:"), command("npx agentreins-office cost on" + PORT)) : null);
 }
 
 function teamBlock(s, now) {
@@ -33,16 +33,16 @@ function teamBlock(s, now) {
 }
 
 function moneyRow(s) {
-  if ((s.ended || s.source === "codex") && !s.cost_usd) return null; // Codex doesn't report what it costs
+  if ((s.ended || s.estimated) && !s.cost_usd) return null; // Codex: no log found, or a model without a known price
   const over = s.budget_usd != null && s.cost_usd >= s.budget_usd, pct = s.budget_usd ? Math.min(100, (s.cost_usd / s.budget_usd) * 100) : over ? 100 : 0;
   if (state.budgetFor === s.session_id) {
     return h("form", { class: "budget-form", "data-form": "budget", "data-session": s.session_id },
-      h("label", {}, "Stop this team at $", h("input", { type: "number", name: "usd", min: "0", step: "any", inputmode: "decimal", value: s.budget_usd ?? "", placeholder: "5.00" })),
+      h("label", {}, s.estimated ? "Warn me at $" : "Stop this team at $", h("input", { type: "number", name: "usd", min: "0", step: "any", inputmode: "decimal", value: s.budget_usd ?? "", placeholder: "5.00" })),
       h("button", { class: "btn sm primary", type: "submit" }, "Set"), h("button", { class: "btn sm", type: "button", "data-act": "budgetCancel" }, "Cancel"),
       s.budget_usd != null ? h("button", { class: "btn sm link", type: "button", "data-act": "budgetClear", "data-session": s.session_id }, "Remove limit") : null);
   }
   return h("div", { class: "money" + (over ? " over" : "") },
-    h("span", {}, h("b", {}, money(s.cost_usd)), s.budget_usd != null ? ` of ${money(s.budget_usd)}` : " spent", over ? ", stopped at the limit" : null),
+    h("span", {}, h("b", {}, spent(s.cost_usd, s.estimated)), s.budget_usd != null ? ` of ${money(s.budget_usd)}` : " spent", over ? (s.estimated ? ", over budget" : ", stopped at the limit") : null),
     s.ended ? null : h("button", { type: "button", class: "btn sm link", "data-act": "budgetEdit", "data-session": s.session_id }, s.budget_usd != null ? "Change" : "Set a budget"),
     s.budget_usd != null ? h("div", { class: "meter", role: "progressbar", "aria-label": "Budget spent", "aria-valuenow": Math.round(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: `width:${pct}%` })) : null);
 }

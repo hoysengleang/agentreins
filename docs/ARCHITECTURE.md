@@ -6,6 +6,7 @@ One Node process, one SQLite file, one web page. No runtime dependencies and no 
 Claude Code ─ hooks (curl) ─▶ /hooks/claude ┐
 Codex ─────── hooks (curl) ─▶ /hooks/codex  ├─▶ hooks.ts ─▶ store.ts (SQLite)
 Claude Code ─ telemetry ────▶ /v1/logs ─────┘      │             │
+Codex ─────── session logs ─▶ codex-usage.ts ──────┤             │
      ▲                                             ▼             ▼
      └── go on, advice, no, stop ◀── replies.ts ◀─ guard.ts   /stream, /api/* ─▶ ui/
 ```
@@ -52,6 +53,7 @@ plugin/        the Claude Code plugin
 | `src/hooks/guard.ts` | The rules for limits and loops |
 | `src/hooks/replies.ts` | Reply formats, one per tool |
 | `src/events/normalize.ts` | Hook and telemetry payloads to events |
+| `src/events/codex-usage.ts` | Tokens from Codex's session logs, and the price list for its estimated dollars |
 | `src/hooks/approvals.ts` | Questions waiting for the user (in memory only) |
 | `src/store.ts` | SQLite: events, sessions, agents, limits |
 | `src/server/pages.ts`, `src/server/http.ts` | Live stream to open pages; small HTTP helpers |
