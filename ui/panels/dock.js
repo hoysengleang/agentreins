@@ -14,7 +14,7 @@ export function windowNow() {
 
 export function renderTimeline() {
   const { t0, t1 } = state.replay ?? windowNow();
-  timeline.set({ lanes: lanesOf(state.history, serverNow()), t0, t1, at: state.replay?.at ?? null, selected: state.selected, names: state.names, titles: new Map((state.detail?.sessions ?? []).map((s) => [s.session_id, teamTitle(s)])) });
+  timeline.set({ lanes: lanesOf(state.history, serverNow(), state.detail?.quiet_after), t0, t1, at: state.replay?.at ?? null, selected: state.selected, names: state.names, titles: new Map((state.detail?.sessions ?? []).map((s) => [s.session_id, teamTitle(s)])) });
   render($("range"), RANGES.map(([sec, text]) => h("button", { type: "button", "data-act": "range", "data-sec": sec, "aria-pressed": String(state.range === sec) }, text)));
   render($("transport"),
     h("button", { type: "button", class: "btn sm play", "data-act": "play", disabled: !state.history.length }, icon(state.replay?.playing ? "pause" : "play"), state.replay?.playing ? "Pause" : state.replay ? "Play" : "Replay"),

@@ -101,7 +101,8 @@ function patchedFiles(patch: string | undefined): string | undefined {
 /** Show paths inside the project as relative paths, so the interesting part fits on one line. */
 function relativize(summary: string | undefined, cwd: string | undefined): string | undefined {
   if (!summary || !cwd) return summary;
-  const base = cwd.endsWith("/") ? cwd : cwd + "/";
+  const sep = cwd.includes("\\") ? "\\" : "/";
+  const base = cwd.endsWith(sep) ? cwd : cwd + sep;
   return summary.split(base).join("");
 }
 

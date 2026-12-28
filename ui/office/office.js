@@ -2,7 +2,7 @@ import { View, shade, floorRect, floorEllipse, floorArc, rrect, COLORS, softShad
 import { lookFor, drawPerson, drawBadge } from "./people.js";
 import { drawDesk, drawChairSeat, drawChairBack, drawPlant, drawSofa, drawCoffeeTable, drawCoffeeMachine, drawBookshelf, drawFloorLamp, drawDeskProps } from "./furniture.js";
 import { drawWallTV, drawWallClock, drawWindow, skyAt, drawWallBoard, drawDoor, planks, sunPool, wainscot, drawPainting, drawSlab, drawNight } from "./room.js";
-import { roleName, teamNames, teamTitle, activityOf, doing, doingNow, limitShare, limitTone, money } from "../lib/labels.js";
+import { roleName, teamNames, teamTitle, activityOf, doing, doingNow, limitShare, limitTone, money, deskSpend } from "../lib/labels.js";
 
 // Floor plan, in metres.
 const WALL_H = 2.6;
@@ -590,21 +590,22 @@ export class Office {
     this.hit(e, V, e.x, e.y, onSofa);
   }
 
-  /** Role names by each taken desk, drawn on top so furniture never hides them. */
+  /** Who sits at each taken desk and what they spent, drawn on top so furniture never hides it. */
   drawDeskLabel(V, d, ink) {
     if (!d.agent || this.U < 20) return;
-    const ctx = V.ctx, [lx, ly] = V.P(d.seatX, d.seatY + 0.35, 0), role = roleName(d.agent);
+    const ctx = V.ctx, [lx, ly] = V.P(d.seatX, d.seatY + 0.35, 0), spend = deskSpend(d.agent);
     const name = this.U > 34 ? this.names.get(d.session.session_id + ":" + d.agent.agent_id) : null;
     const px = Math.max(11, Math.min(13, this.U * 0.27));
-    ctx.font = `600 ${px}px ${SANS}`;
-    const rw = ctx.measureText(role).width;
-    ctx.font = `400 ${px}px ${SANS}`;
-    const nw = name ? ctx.measureText(name).width + 5 : 0, w = rw + nw + 14, h = px + 7, x = lx - w / 2;
+    // one line only: a taller label would run into the desk in front
+    const parts = [[roleName(d.agent), 600, ink.ink], name && [name, 400, ink.sub], spend && [spend.text, 500, spend.tone === "ok" ? ink.sub : ink.warnInk]].filter(Boolean)
+      .map(([text, weight, color]) => { const font = `${weight} ${px}px ${SANS}`; ctx.font = font; return { text, font, color, w: ctx.measureText(text).width }; });
+    const w = parts.reduce((n, p) => n + p.w + 5, 9), h = px + 7;
+    let x = lx - w / 2;
     ctx.fillStyle = ink.chip; rrect(ctx, x, ly - h / 2, w, h, h / 2); ctx.fill();
     ctx.strokeStyle = ink.line; ctx.lineWidth = 1; ctx.stroke();
     ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    ctx.font = `600 ${px}px ${SANS}`; ctx.fillStyle = ink.ink; ctx.fillText(role, x + 7, ly + 0.5);
-    if (name) { ctx.font = `400 ${px}px ${SANS}`; ctx.fillStyle = ink.sub; ctx.fillText(name, x + 12 + rw, ly + 0.5); }
+    x += 7;
+    for (const p of parts) { ctx.font = p.font; ctx.fillStyle = p.color; ctx.fillText(p.text, x, ly + 0.5); x += p.w + 5; }
   }
 
   drawOverhead(V, e, t, seated, ink) {

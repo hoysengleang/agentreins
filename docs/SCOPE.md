@@ -43,7 +43,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 ### Office page (`ui/`, no build step)
 
 - One screen: teams and staff on the left, office in the middle, requests and the selected agent on the right, timeline below. Stacks on small screens.
-- Isometric 3D office on canvas (`ui/office/`): one floor per project, lead at the big desk, sub-agents walk in and take desks, go to the lead's desk when they need permission, sit on the lounge sofa when idle. A cord on the floor joins each sub-agent to its lead. Each rug carries the team's task and spend.
+- Isometric 3D office on canvas (`ui/office/`): one floor per project, lead at the big desk, sub-agents walk in and take desks, go to the lead's desk when they need permission, sit on the lounge sofa when idle. A cord on the floor joins each sub-agent to its lead. Each rug carries the team's task and spend. Each desk label carries its agent's own spend.
 - Day and night (follows the system, or the button). At night only desks in use are lit.
 - State rings: running, needs you (amber), stopped (red), idle. Monitors show what the agent is doing.
 - Requests from every floor in one list, with plain warnings for risky commands (`ui/lib/cautions.js`, pattern checks only). Buttons wait half a second after a card appears or moves, so a click can't land on the wrong request.
@@ -92,6 +92,8 @@ Each step needs the owner's explicit OK, in this order:
 5. ~~Push `main`, after npm: the README tells people to use `npx agentreins-office`.~~ Done 2026-12-22.
 
 Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, a limit, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).
+
+End-to-end check 2026-12-28 of 0.1.5 on Linux, installed from its package. Claude Code 2.1.355, Haiku, `claude -p`: sub-agents, cost per desk, edit approval, Stop on a request, tool call limit, loop brake. Codex 0.147.0 with a live model: watch, one sub-agent, approve, Stop, loop brake warning. Not tried live: deny and sub-agent limits in Codex, any agent on macOS or Windows.
 
 End-to-end check 2026-12-23, Claude Code 2.1.355 on Linux, Haiku and Sonnet, `claude -p`: loop brake, answers from the office, limit, budget, Stop (also background agents), approve, deny, cost, and the office killed mid-run ([PROOF.md](PROOF.md)). Not tried live: these changes in Codex, in an interactive session, on macOS or Windows.
 

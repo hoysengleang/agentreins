@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** Tools a hired agent may be given. Anything else is refused. */
 export const HIREABLE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"];
@@ -37,12 +37,50 @@ function scan(dir: string, scope: AgentDef["scope"]): AgentDef[] {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Walk up to the enclosing git repo root when one exists, so hired agents land at the project root. */
+function rootOf(dir: string | null): string | null {
+  if (!dir) return null;
+  for (let cur = dir; ; ) {
+    if (existsSync(join(cur, ".git"))) return cur;
+    const parent = dirname(cur);
+    if (parent === cur) return dir;
+    cur = parent;
+  }
+}
+
+/** Every folder from `dir` up to (and including) the repo root, nearest first. */
+function ancestorsUpToRoot(dir: string | null): string[] {
+  if (!dir) return [];
+  const root = rootOf(dir);
+  const out: string[] = [];
+  for (let cur = dir; ; ) {
+    out.push(cur);
+    if (cur === root) break;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return out;
+}
+
+/** Project agents from every folder up to the repo root, as Claude Code loads them; nearest wins on a name clash. */
+function scanAll(dirs: string[], scope: AgentDef["scope"]): AgentDef[] {
+  const seen = new Set<string>(), out: AgentDef[] = [];
+  for (const dir of dirs) for (const def of scan(join(dir, ".claude", "agents"), scope)) {
+    if (seen.has(def.name)) continue;
+    seen.add(def.name);
+    out.push(def);
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Custom sub-agents Claude Code can use in this project: the project's own, then your personal ones. */
 export function listAgents(projectDir: string | null) {
+  const root = rootOf(projectDir);
   const userDir = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "agents");
   return {
-    projectDir,
-    project: projectDir ? scan(join(projectDir, ".claude", "agents"), "project") : [],
+    projectDir: root,
+    project: scanAll(ancestorsUpToRoot(projectDir), "project"),
     personal: scan(userDir, "personal"),
     tools: HIREABLE_TOOLS,
     models: MODELS,
@@ -54,18 +92,20 @@ export function listAgents(projectDir: string | null) {
  * Every field is checked, and the file can only land in that one folder.
  */
 export function hireAgent(projectDir: string | null, body: any): { ok: true; file: string; name: string } | { ok: false; status: number; error: string } {
-  if (!projectDir) return { ok: false, status: 404, error: "agentreins doesn't know this project's folder yet. Start Claude Code there once first." };
+  const root = rootOf(projectDir);
+  if (!root) return { ok: false, status: 404, error: "agentreins doesn't know this project's folder yet. Start Claude Code there once first." };
   const name = typeof body.name === "string" ? body.name.trim().toLowerCase() : "";
   if (!NAME.test(name)) return { ok: false, status: 400, error: "Name: use lowercase letters, numbers and dashes, like test-writer." };
   const description = typeof body.description === "string" ? body.description.replace(/\s+/g, " ").trim() : "";
   if (description.length < 10 || description.length > 400) return { ok: false, status: 400, error: "Job description: write 10 to 400 characters about when Claude should use this agent." };
-  const tools = Array.isArray(body.tools) ? body.tools.filter((t: unknown) => typeof t === "string" && HIREABLE_TOOLS.includes(t)) : [];
-  if (Array.isArray(body.tools) && tools.length !== body.tools.length) return { ok: false, status: 400, error: "Unknown tool." };
+  if (!Array.isArray(body.tools)) return { ok: false, status: 400, error: "Tools must be a list of allowed tools." };
+  const tools = body.tools.filter((t: unknown) => typeof t === "string" && HIREABLE_TOOLS.includes(t));
+  if (tools.length !== body.tools.length) return { ok: false, status: 400, error: "Unknown tool." };
   const model = typeof body.model === "string" && MODELS.includes(body.model) ? body.model : "inherit";
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (prompt.length < 10 || prompt.length > 8000) return { ok: false, status: 400, error: "Instructions: write 10 to 8000 characters." };
 
-  const dir = join(projectDir, ".claude", "agents");
+  const dir = join(root, ".claude", "agents");
   const file = join(dir, `${name}.md`);
   if (existsSync(file)) return { ok: false, status: 409, error: `${name} already exists. Pick another name.` };
   if (scan(dir, "project").some((a) => a.name === name)) return { ok: false, status: 409, error: `An agent named ${name} already exists in this project.` };

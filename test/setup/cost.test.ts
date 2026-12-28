@@ -1,7 +1,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { costOff, costOn } from "../../src/setup/cost.js";
 import { quiet, tempDir } from "../helpers.js";
 
@@ -77,4 +77,15 @@ test("cost off leaves someone else's telemetry alone", () => {
   writeFileSync(file, before);
   costOff(file);
   assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("atomic writes preserve file mode and leave no temp files behind", () => {
+  writeFileSync(file, JSON.stringify({ theme: "dark" }));
+  chmodSync(file, 0o600);
+  costOn(7788, file);
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(dirname(file)), ["settings.json"]);
+  costOff(file);
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(dirname(file)), ["settings.json"]);
 });

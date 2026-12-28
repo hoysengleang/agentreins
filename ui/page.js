@@ -1,5 +1,5 @@
 // Loads the data and draws every panel. Also: which floor, which agent, and which moment you're looking at.
-import { officeAt } from "./timeline/replay.js";
+import { appendEvents, officeAt } from "./timeline/replay.js";
 import { floorNames } from "./office/office.js";
 import { $ } from "./lib/dom.js";
 import { state } from "./state.js";
@@ -26,12 +26,23 @@ export async function loadAll() {
   state.projects = ps;
   if (!state.project && ps.length) state.project = ps[0].project;
   const floor = state.project;
-  // ask only for the events this page doesn't have yet
-  const d = floor ? await api(`/api/project?events=1000&after=${state.history.at(-1)?.id ?? 0}&name=${encodeURIComponent(floor)}`) : null;
+  // Fetch unseen events in ascending batches so bursts don't skip middle events.
+  let d = null, after = state.history.at(-1)?.id ?? 0;
+  const fresh = [];
+  for (let i = 0; floor && i < 10; i++) {
+    d = await api(`/api/project?events=1000&after=${after}&name=${encodeURIComponent(floor)}`);
+    if (floor !== state.project) return; // moved to another floor meanwhile
+    const asc = (d.events ?? []).filter((e) => e.id > after).reverse();
+    if (asc.length) { fresh.push(...asc); after = asc.at(-1).id; }
+    if (!d.has_more) break;
+  }
+  if (d?.has_more) {
+    d = await api(`/api/project?events=1000&name=${encodeURIComponent(floor)}`);
+    if (floor !== state.project) return;
+    state.history = (d.events ?? []).reverse();
+  } else appendEvents(state.history, fresh);
   if (floor !== state.project) return; // moved to another floor meanwhile
   setApprovals(asks, goFloor);
-  const last = state.history.at(-1)?.id ?? 0;
-  state.history.push(...(d?.events ?? []).filter((e) => e.id > last).reverse());
   if (state.history.length > 4000) state.history.splice(0, state.history.length - 4000);
   if (d) d.events = state.history.slice(-300).reverse(); // newest first
   state.detail = d;
@@ -52,7 +63,7 @@ export function refreshSoon() {
 function present({ teleport = false } = {}) {
   if (state.detail?.now && !state.replay) state.liveOffset = state.detail.now - Date.now() / 1000;
   if (state.replay) {
-    state.shown = officeAt(state.history, state.replay.at);
+    state.shown = officeAt(state.history, state.replay.at, state.detail?.quiet_after);
     for (const s of state.shown.sessions) s.task = state.detail?.sessions.find((x) => x.session_id === s.session_id)?.task ?? s.task;
   } else state.shown = state.detail;
   office.rate = state.replay?.playing ? Math.min(state.speed, 8) : 1;

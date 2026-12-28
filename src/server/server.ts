@@ -2,7 +2,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFileSync, readdirSync } from "node:fs";
 import { extname } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { hireAgent, listAgents } from "../setup/agents.js";
 import { Approvals } from "../hooks/approvals.js";
 import { DEFAULT_LOOP, NO_LIMITS, describeLimits, type Limits } from "../hooks/guard.js";
@@ -11,7 +12,7 @@ import { MAX_BODY, readBody, readJson, sendJson, sendText } from "./http.js";
 import type { AgentTool } from "../events/normalize.js";
 import { decodeOtlpLogs } from "../events/otlp-proto.js";
 import { Pages } from "./pages.js";
-import { Store } from "../store.js";
+import { Store, QUIET_AFTER } from "../store.js";
 import { bold, cmd, dim, green, portFlag, rows, RUN } from "../term.js";
 
 export type ServerOptions = {
@@ -32,6 +33,7 @@ const PAGE_SAFETY = {
 };
 
 const HOOKS: Record<string, AgentTool> = { "/hooks/claude": "claude-code", "/hooks/codex": "codex" };
+const gunzipAsync = promisify(gunzip);
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -100,7 +102,7 @@ export function startServer(opts: ServerOptions) {
         const name = q.get("name"), limit = Math.trunc(Number(q.get("events") ?? 300)), after = Math.trunc(Number(q.get("after") ?? 0));
         if (!name) return sendText(res, 400, "missing name");
         const detail = store.project(name, limit >= 1 && limit <= 2000 ? limit : 300, after > 0 ? after : 0);
-        return sendJson(res, 200, { now: Date.now() / 1000, approvals: approvals.list(name), ...detail });
+        return sendJson(res, 200, { now: Date.now() / 1000, approvals: approvals.list(name), quiet_after: QUIET_AFTER, ...detail });
       }
       case "/api/agents": {
         const name = q.get("project");
@@ -129,7 +131,7 @@ export function startServer(opts: ServerOptions) {
     if (protobuf || type.startsWith("application/json")) {
       try {
         let body = await readBody(req);
-        if (req.headers["content-encoding"] === "gzip") body = gunzipSync(body, { maxOutputLength: MAX_BODY });
+        if (req.headers["content-encoding"] === "gzip") body = await gunzipAsync(body, { maxOutputLength: MAX_BODY });
         hooks.costs(protobuf ? decodeOtlpLogs(body) : JSON.parse(body.toString("utf8") || "{}"));
       } catch (err) {
         console.error("agentreins: bad telemetry:", (err as Error).message);
@@ -182,7 +184,7 @@ export function startServer(opts: ServerOptions) {
         store.clearStop(session, agent);
       } else if (path === "/api/budget") {
         const budget = body.usd === null ? null : Number(body.usd);
-        if (budget !== null && (!Number.isFinite(budget) || budget < 0)) return wrong(400, "usd must be a number >= 0 or null");
+        if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) return wrong(400, "usd must be a number above 0 or null");
         if (!store.setBudget(session, budget)) return wrong(404, "unknown session");
         // Raising the budget above what's spent lifts a budget stop.
         if (budget === null || store.session(session)!.cost_usd < budget) store.clearStop(session);
@@ -219,10 +221,14 @@ export function startServer(opts: ServerOptions) {
   });
 
   const shutdown = () => {
+    approvals.close(); // settle held questions so their hooks answer and the connections close
     pages.close();
-    server.close();
-    store.close();
-    process.exit(0);
+    server.close(() => {
+      store.close();
+      process.exit(0);
+    });
+    // Never hang on a stuck connection or a hook that ignores its reply.
+    setTimeout(() => process.exit(0), 2000).unref();
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

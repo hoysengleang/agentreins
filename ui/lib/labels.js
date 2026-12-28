@@ -60,6 +60,12 @@ export function limitShare(a) {
 }
 /** The limit tone: fine, close (told to wrap up at 80%), or reached. */
 export const limitTone = (share) => (share >= 1 ? "over" : share >= 0.8 ? "near" : "ok");
+/** What an agent has spent, for its desk: whole cents, because space is tight. Null when no cost is known (cost tracking off, Codex, replay). */
+export function deskSpend(a) {
+  if (!a?.cost_usd) return null;
+  const limit = a.limits?.usd;
+  return { text: a.cost_usd < 0.01 ? "<$0.01" : "$" + a.cost_usd.toFixed(2), tone: limit ? limitTone(a.cost_usd / limit) : "ok" };
+}
 
 export const STATUS = { running: "Working", quiet: "No news", waiting: "Needs you", idle: "On a break", done: "Finished", stopped: "Stopped" };
 

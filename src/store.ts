@@ -52,8 +52,8 @@ export type SessionRow = {
 /** A session as the page sees it. `task` is its first prompt still in the history: what the team is called. */
 export type TeamRow = SessionRow & { task: string | null };
 
-/** Seconds a working sub-agent may be silent before it has "no news". ui/timeline/replay.js has the same number. */
-const QUIET_AFTER = 10 * 60;
+/** Seconds a working sub-agent may be silent before it has "no news". The single source of truth: served to the page in /api/project, where ui/timeline/replay.js reads it. */
+export const QUIET_AFTER = 10 * 60;
 
 /**
  * An agent as the page sees it. `limits` is null for the lead, whose brake is the team budget. "quiet" is never
@@ -234,25 +234,29 @@ export class Store {
       const idle = status === "running" ? null : ev.ts;
       // The clock stops when there's no news. A result shows a tool was running all along, so then the silence was work.
       const paused = ev.agent_id !== "main" && !isResult(ev) ? 1 : 0;
+      const track = (ev.type === "tool_call" || ev.type === "permission" || ev.type === "loop") && ev.decision !== "stop" && ev.decision !== "deny" ? 1 : 0;
+      const bump = track && ev.type !== "permission" ? 1 : 0;
       this.sql(
-        `INSERT INTO agents (session_id, agent_id, agent_type, status, started, last_seen, last_type, idle_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO agents (session_id, agent_id, agent_type, status, started, last_seen, tool_calls, last_tool, last_summary, last_type, idle_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, agent_id) DO UPDATE SET
-           idle_s = agents.idle_s + COALESCE(excluded.last_seen - agents.idle_since, ? * MAX(0, excluded.last_seen - agents.last_seen - ${QUIET_AFTER})),
-           idle_since = excluded.idle_since,
+           idle_s = CASE WHEN agents.status = 'stopped' AND ? = 0 THEN agents.idle_s
+             ELSE agents.idle_s + MAX(0, COALESCE(excluded.last_seen - agents.idle_since, ? * MAX(0, excluded.last_seen - agents.last_seen - ${QUIET_AFTER}))) END,
+           idle_since = CASE WHEN agents.status = 'stopped' AND ? = 0 THEN agents.idle_since ELSE excluded.idle_since END,
            agent_type = COALESCE(excluded.agent_type, agents.agent_type),
            last_seen = excluded.last_seen,
            last_type = excluded.last_type,
+           tool_calls = agents.tool_calls + ?,
+           last_tool = CASE WHEN ? = 1 THEN excluded.last_tool ELSE agents.last_tool END,
+           last_summary = CASE WHEN ? = 1 THEN excluded.last_summary ELSE agents.last_summary END,
            status = CASE WHEN agents.status = 'stopped' AND ? = 0 THEN 'stopped' ELSE excluded.status END`,
-      ).run(ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, ev.type, idle, paused, unstick);
+      ).run(
+        ev.session_id, ev.agent_id, ev.agent_type ?? null, status, ev.ts, ev.ts, bump, track ? ev.tool ?? null : null, track ? ev.summary ?? null : null, ev.type, idle,
+        unstick, paused, unstick, bump, track, track, unstick,
+      );
 
       // someone who comes back after reaching a limit is told about it again before being stopped
       if (ev.type === "agent_start") this.setLimitStage(ev.session_id, ev.agent_id, 0, ev.ts);
-      if ((ev.type === "tool_call" || ev.type === "permission" || ev.type === "loop") && ev.decision !== "stop" && ev.decision !== "deny") {
-        this.sql(
-          `UPDATE agents SET last_tool = ?, last_summary = ?${ev.type === "permission" ? "" : ", tool_calls = tool_calls + 1"}
-           WHERE session_id = ? AND agent_id = ?`,
-        ).run(ev.tool ?? null, ev.summary ?? null, ev.session_id, ev.agent_id);
-      }
     }
 
     const r = this
@@ -389,16 +393,24 @@ export class Store {
   }
 
   projects(now = Date.now() / 1000): ProjectRow[] {
-    return this
-      .sql(
-        `SELECT s.project AS project, COUNT(*) AS sessions, MAX(s.last_seen) AS last_seen, SUM(s.cost_usd) AS cost_usd,
-           (SELECT COUNT(*) FROM agents a JOIN sessions s2 ON a.session_id = s2.session_id
-             WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'running' AND (a.agent_id = 'main' OR a.last_seen >= ?)) AS running_agents,
-           (SELECT COUNT(*) FROM agents a JOIN sessions s2 ON a.session_id = s2.session_id
-             WHERE s2.project = s.project AND s2.ended IS NULL AND a.status = 'waiting') AS waiting_agents
-         FROM sessions s GROUP BY s.project ORDER BY last_seen DESC`,
-      )
-      .all(now - QUIET_AFTER) as ProjectRow[];
+    const active = new Map<string, [running: number, waiting: number]>();
+    for (const r of this.sql(
+      `SELECT s.project AS project,
+         SUM(a.status = 'running' AND (a.agent_id = 'main' OR a.last_seen >= ?)) AS running_agents,
+         SUM(a.status = 'waiting') AS waiting_agents
+       FROM sessions s JOIN agents a ON a.session_id = s.session_id
+       WHERE s.ended IS NULL AND a.status IN ('running', 'waiting')
+       GROUP BY s.project`,
+    ).all(now - QUIET_AFTER) as { project: string; running_agents: number; waiting_agents: number }[]) {
+      active.set(r.project, [r.running_agents || 0, r.waiting_agents || 0]);
+    }
+    return (this.sql(
+      `SELECT project, COUNT(*) AS sessions, MAX(last_seen) AS last_seen, SUM(cost_usd) AS cost_usd
+       FROM sessions GROUP BY project ORDER BY last_seen DESC`,
+    ).all() as Omit<ProjectRow, "running_agents" | "waiting_agents">[]).map((p) => {
+      const [running_agents, waiting_agents] = active.get(p.project) ?? [0, 0];
+      return { ...p, running_agents, waiting_agents };
+    });
   }
 
   /** One project for the page. `after` leaves out events the page already has. */
@@ -410,19 +422,23 @@ export class Store {
          FROM sessions s WHERE s.project = ? ORDER BY s.last_seen DESC LIMIT 12`,
       )
       .all(project) as TeamRow[];
-    const ids = sessions.map((s) => s.session_id);
-    const agents = ids.length
-      ? (this
-          .sql(`SELECT * FROM agents WHERE session_id IN (${ids.map(() => "?").join(",")}) ORDER BY started`)
-          .all(...ids) as AgentRow[])
-      : [];
-    const events = this
-      .sql(`SELECT * FROM events WHERE project = ? AND id > ? ORDER BY id DESC LIMIT ?`)
-      .all(project, after, eventLimit);
+    const bySession = new Map<string, AgentView[]>();
+    if (sessions.length) {
+      const ids = sessions.map((s) => s.session_id);
+      for (const a of this.sql(`SELECT * FROM agents WHERE session_id IN (${ids.map(() => "?").join(",")}) ORDER BY started`).all(...ids) as AgentRow[]) {
+        let list = bySession.get(a.session_id);
+        if (!list) bySession.set(a.session_id, (list = []));
+        list.push(view(a, limits, now));
+      }
+    }
+    const events = after > 0
+      ? this.sql(`SELECT * FROM events WHERE project = ? AND id > ? ORDER BY id ASC LIMIT ?`).all(project, after, eventLimit).reverse()
+      : this.sql(`SELECT * FROM events WHERE project = ? AND id > ? ORDER BY id DESC LIMIT ?`).all(project, after, eventLimit);
     return {
       limits,
-      sessions: sessions.map((s) => ({ ...s, agents: agents.filter((a) => a.session_id === s.session_id).map((a) => view(a, limits, now)) })),
+      sessions: sessions.map((s) => ({ ...s, agents: bySession.get(s.session_id) ?? [] })),
       events,
+      has_more: after > 0 && events.length === eventLimit,
     };
   }
 

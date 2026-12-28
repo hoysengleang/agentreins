@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hireAgent, listAgents } from "../../src/setup/agents.js";
 import { tempDir } from "../helpers.js";
@@ -66,8 +66,45 @@ test("hiring checks every field", () => {
   assert.equal(status({ description: "x".repeat(401) }), 400);
   assert.equal(status({ tools: ["Read", "KillAll"] }), 400);
   assert.equal(status({ tools: [1] }), 400);
+  assert.equal(status({ tools: undefined }), 400);
+  assert.equal(status({ tools: "Read" }), 400);
   assert.equal(status({ prompt: "tiny" }), 400);
   assert.equal(status({ prompt: "x".repeat(8001) }), 400);
   assert.equal(existsSync(join(dir, ".claude", "agents")) ? readdirSync(join(dir, ".claude", "agents")).length : 0, 0);
   assert.equal(hireAgent(null, good).ok, false);
+});
+
+test("hiring from a repo subdirectory writes to the git root", () => {
+  const repo = tempDir(), sub = join(repo, "packages", "web");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(sub, { recursive: true });
+  const r = hireAgent(sub, good);
+  assert.ok(r.ok);
+  assert.equal(r.file, join(repo, ".claude", "agents", "test-writer.md"));
+  assert.equal(listAgents(sub).projectDir, repo);
+  assert.equal(listAgents(sub).project.length, 1);
+});
+
+test("agents in a subfolder show up in the project list", () => {
+  const root = tempDir();
+  mkdirSync(join(root, ".git"));
+  const sub = join(root, "packages", "web");
+  mkdirSync(join(sub, ".claude", "agents"), { recursive: true });
+  mkdirSync(join(root, ".claude", "agents"), { recursive: true });
+  writeFileSync(join(root, ".claude", "agents", "root-helper.md"), "---\nname: root-helper\ndescription: Works at the repo root.\n---\n\nHi\n");
+  writeFileSync(join(sub, ".claude", "agents", "sub-helper.md"), "---\nname: sub-helper\ndescription: Works in the web package.\n---\n\nHi\n");
+  const list = listAgents(sub);
+  assert.deepEqual(list.project.map((a) => a.name), ["root-helper", "sub-helper"]);
+  assert.equal(list.projectDir, root);
+});
+
+test("demo office offers the same model list as the server", async () => {
+  const { DemoOffice } = await import("../../ui/demo.js");
+  const demo = new DemoOffice();
+  try {
+    const res: any = await demo.request("/api/agents?project=demo-shop");
+    assert.deepEqual(res.models, listAgents(null).models);
+  } finally {
+    demo.close();
+  }
 });
