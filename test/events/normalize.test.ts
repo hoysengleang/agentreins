@@ -49,6 +49,10 @@ test("summary is the command or path, relative to the project", () => {
   });
   assert.equal(ev.tool, "Read");
   assert.equal(ev.summary, "src/cart.ts");
+  assert.equal(
+    claude({ hook_event_name: "PreToolUse", cwd: "C:\\Users\\dev\\shop", tool_name: "Read", tool_input: { file_path: "C:\\Users\\dev\\shop\\src\\cart.ts" } }).summary,
+    "src\\cart.ts",
+  );
   assert.equal(summarize({ tool_input: { command: "npm   test\n  --watch" } }), "npm test --watch");
   assert.equal(summarize({ hook_event_name: "UserPromptSubmit", prompt: "fix the cart" }), "fix the cart");
   assert.equal(summarize({ tool_input: { other: 1, note: "first string wins" } }), "first string wins");

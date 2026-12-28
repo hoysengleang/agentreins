@@ -1,9 +1,10 @@
 // Connects a project: adds agentreins hooks to the coding tool's own settings file, and takes them out again.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { CLAUDE_HOOK_EVENTS, CODEX_HOOK_EVENTS } from "../events/normalize.js";
 import { bold, cmd, dim, portFlag, rows, RUN } from "../term.js";
+import { writeJsonAtomic } from "./files.js";
 
 export type InitOptions = {
   dir: string; port: number; project?: string;
@@ -70,8 +71,7 @@ export function init(opts: InitOptions): void {
     console.log(`${project} is already connected (${file})`);
     return;
   }
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+  writeJsonAtomic(file, settings);
 
   const flag = portFlag(opts.port);
   console.log(`\n  ${bold(`${project} is connected to ${tool.name}`)}\n`);
@@ -115,6 +115,6 @@ export function remove(opts: Pick<InitOptions, "dir" | "shared" | "codex">): voi
     else delete settings.hooks[event];
   }
   if (settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
-  if (removed) writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+  if (removed) writeJsonAtomic(file, settings);
   console.log(removed > 0 ? `Removed ${removed} agentreins hooks from ${file}` : `No agentreins hooks found in ${file}`);
 }

@@ -15,8 +15,10 @@ export const usd = (n: number) => "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4
 const STOPPABLE = new Set(["tool_call", "tool_result", "tool_error", "agent_start", "permission"]);
 /** The same event can arrive twice when both the plugin and `init` hooks are on. */
 const SAME_EVENT_MS = 2000;
+const MAX_LATELY = 5000;
 /** How many things a lead hears about one sub-agent, latest kept. */
 const MAX_NEWS = 5;
+const MAX_NEWS_AGENTS = 1000;
 
 export class Hooks {
   private loops: LoopWatch;
@@ -32,9 +34,10 @@ export class Hooks {
     const raw = JSON.parse(body.toString("utf8") || "{}");
     if (this.repeated(raw, body)) return null;
     const ev = normalizeHook(raw, source, project);
-    const isNew = ev.type === "agent_start" || (ev.type === "prompt" && !this.store.session(ev.session_id));
+    const session = this.store.session(ev.session_id);
+    const isNew = ev.type === "agent_start" || (ev.type === "prompt" && !session);
     // An agent may move to another folder; its team stays on the floor it started on.
-    ev.project = this.store.session(ev.session_id)?.project ?? ev.project;
+    ev.project = session?.project ?? ev.project;
     const cwd = typeof raw?.cwd === "string" ? raw.cwd : null;
     const who = ev.session_id + ":" + ev.agent_id;
 
@@ -43,12 +46,12 @@ export class Hooks {
     if (ev.type === "prompt") {
       const one = ev.agent_id !== "main";
       this.store.clearStop(ev.session_id, one ? ev.agent_id : undefined);
-      this.loops.forget(one ? who : ev.session_id);
+      this.loops.forget(one ? who : ev.session_id + ":");
     }
     if (ev.type === "agent_stop" || ev.type === "agent_start") this.loops.forget(who);
     if (ev.type === "agent_start") this.news.delete(who);
     if (ev.type === "session_end") {
-      this.loops.forget(ev.session_id);
+      this.loops.forget(ev.session_id + ":");
       for (const k of this.news.keys()) if (k.startsWith(ev.session_id + ":")) this.news.delete(k);
     }
 
@@ -58,8 +61,8 @@ export class Hooks {
     if (isNew) verdict ??= { do: "advise", text: INTRO };
     this.save(ev, cwd, source);
 
-    if (!verdict && ev.type === "permission" && this.approvals.open) verdict = await this.askPermission(ev, raw, res);
-    if (!verdict && ev.type === "loop") verdict = await this.askAboutLoop(ev, raw, res);
+    if (!verdict && ev.type === "permission" && this.approvals.open) verdict = await this.askPermission(ev, raw, res, source);
+    if (!verdict && ev.type === "loop") verdict = await this.askAboutLoop(ev, raw, res, source);
     if (verdict?.do === "stop") this.tellLead(ev, whyItEnded(verdict.text));
     return verdict && reply(source, ev.type === "loop" ? "tool_call" : ev.type, verdict);
   }
@@ -86,6 +89,7 @@ export class Hooks {
     const now = Date.now(), key = createHash("sha1").update(body).digest("base64");
     for (const [k, at] of this.lately) { if (now - at < SAME_EVENT_MS) break; this.lately.delete(k); } // oldest first
     if (this.lately.has(key)) return true;
+    while (this.lately.size >= MAX_LATELY) this.lately.delete(this.lately.keys().next().value!);
     this.lately.set(key, now);
     return false;
   }
@@ -110,7 +114,10 @@ export class Hooks {
   private tellLead(ev: AgentEvent, text: string): void {
     if (ev.agent_id === "main") return;
     const who = ev.session_id + ":" + ev.agent_id;
-    this.news.set(who, [...(this.news.get(who) ?? []), text].slice(-MAX_NEWS));
+    const items = [...(this.news.get(who) ?? []), text].slice(-MAX_NEWS);
+    this.news.delete(who);
+    this.news.set(who, items);
+    if (this.news.size > MAX_NEWS_AGENTS) this.news.delete(this.news.keys().next().value!);
   }
 
   /** The user's words for an agent, which its lead gets to hear too. */
@@ -159,23 +166,30 @@ export class Hooks {
   }
 
   private question(ev: AgentEvent, raw: any, kind: Question["kind"]): Question {
-    return { kind, session_id: ev.session_id, agent_id: ev.agent_id, agent_type: ev.agent_type, project: ev.project, tool: ev.tool, detail: detailOf(raw) };
+    const preview = kind === "permission" ? previewOf(ev.tool, raw) : undefined;
+    return { kind, session_id: ev.session_id, agent_id: ev.agent_id, agent_type: ev.agent_type, project: ev.project, tool: ev.tool, detail: detailOf(raw), ...(preview ? { preview } : {}) };
+  }
+
+  private stoppedFromAsk(ev: AgentEvent, source: AgentTool): Verdict {
+    this.store.markStopped(ev.session_id, ev.agent_id, stopStaysOn(source));
+    this.pages.send({ kind: "control", session_id: ev.session_id });
+    return { do: "stop", text: STOPPED };
   }
 
   /** Someone is watching the office: hold the request so they can answer it there. */
-  private async askPermission(ev: AgentEvent, raw: any, res: ServerResponse): Promise<Verdict | null> {
+  private async askPermission(ev: AgentEvent, raw: any, res: ServerResponse, source: AgentTool): Promise<Verdict | null> {
     const always = alwaysOption(raw);
     const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "permission"), always }, res);
     if (choice === "none") return null;
-    if (choice === "stop") return { do: "stop", text: STOPPED };
+    if (choice === "stop") return this.stoppedFromAsk(ev, source);
     if (choice === "deny") return { do: "deny", text: message ? this.userSaid(ev, message) : "The user denied this in agentreins." };
     return { do: "allow", always: choice === "always" ? always?.update : undefined };
   }
 
-  private async askAboutLoop(ev: AgentEvent, raw: any, res: ServerResponse): Promise<Verdict | null> {
+  private async askAboutLoop(ev: AgentEvent, raw: any, res: ServerResponse, source: AgentTool): Promise<Verdict | null> {
     const times = this.loops.max;
     const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "loop"), times }, res);
-    if (choice === "stop") { this.store.markStopped(ev.session_id, ev.agent_id); return { do: "stop", text: STOPPED }; }
+    if (choice === "stop") return this.stoppedFromAsk(ev, source);
     if (choice === "allow") { this.loops.forget(ev.session_id + ":" + ev.agent_id); return null; }
     return { do: "deny", text: message ? `${this.userSaid(ev, message)}\n\n${loopText(times)}` : loopText(times) };
   }
@@ -186,13 +200,31 @@ const whyItEnded = (reason: string) =>
   reason === STOPPED ? "The user stopped this sub-agent in agentreins, so it ended without a report. That was the user's choice, not a failure."
     : `agentreins stopped this sub-agent, so it ended without a report. ${reason}.`;
 
+function clipPreview(text: string): string {
+  return text.length > 2000 ? text.slice(0, 1999) + "…" : text;
+}
+
+/** Live-only Edit/Write/MultiEdit content preview for approval cards (never stored in SQLite). */
+function previewOf(tool: string | undefined, raw: any): string | undefined {
+  const input = raw?.tool_input;
+  if (!input || typeof input !== "object") return undefined;
+  const diff = (e: any) => [
+    ...(typeof e?.old_string === "string" && e.old_string ? e.old_string.split("\n").map((l: string) => "- " + l) : []),
+    ...(typeof e?.new_string === "string" && e.new_string ? e.new_string.split("\n").map((l: string) => "+ " + l) : []),
+  ].join("\n");
+  if (tool === "Edit") return clipPreview(diff(input)) || undefined;
+  if (tool === "MultiEdit" && Array.isArray(input.edits)) return clipPreview(input.edits.map(diff).filter(Boolean).join("\n---\n")) || undefined;
+  if (tool === "Write" && typeof input.content === "string" && input.content) return clipPreview(input.content);
+  return undefined;
+}
+
 /** What the user is being asked about, in full (not clipped like the stored summary). */
 function detailOf(raw: any): string {
   const input = raw?.tool_input;
   if (!input || typeof input !== "object") return "";
   const main = input.command ?? input.file_path ?? input.url ?? input.query ?? input.pattern;
   const text = typeof main === "string" ? main : JSON.stringify(input);
-  return text.length > 2000 ? text.slice(0, 1999) + "…" : text;
+  return clipPreview(text);
 }
 
 /** Claude Code's own "always allow" suggestion for this request, if it offers one. */

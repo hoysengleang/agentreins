@@ -7,9 +7,8 @@ const statusAfter = (ev) => (ev.type === "loop" && ev.decision !== "deny" ? "wai
 /** A result can arrive after its agent has finished. That's not new work. */
 const isLate = (ev, finished) => finished && (ev.type === "tool_result" || ev.type === "tool_error");
 
-/** Seconds a working sub-agent may be silent before it has "no news". The same number as in src/store.ts. */
-export const QUIET_AFTER = 10 * 60;
-const statusAt = (a, now) => (a.status === "running" && a.agent_id !== "main" && now - a.last_seen > QUIET_AFTER ? "quiet" : a.status);
+/** `quietAfter` is served by the server (src/store.ts exports the single value) and passed in, so replay and the store never drift. */
+const statusAt = (a, now, quietAfter) => (a.status === "running" && a.agent_id !== "main" && now - a.last_seen > quietAfter ? "quiet" : a.status);
 
 /** An empty office: session id -> { session, agents: Map }. */
 export const emptyState = () => new Map();
@@ -47,22 +46,29 @@ export function applyEvent(state, ev) {
 }
 
 /** The state as the page's API returns it: newest team first. */
-export function toDetail(state, now, events = []) {
+export function toDetail(state, now, events = [], quietAfter) {
   return {
     now, approvals: [], events,
-    sessions: [...state.values()].map(({ session, agents }) => ({ ...session, agents: [...agents.values()].map((a) => ({ ...a, status: statusAt(a, now) })) })).sort((a, b) => b.last_seen - a.last_seen),
+    sessions: [...state.values()].map(({ session, agents }) => ({ ...session, agents: [...agents.values()].map((a) => ({ ...a, status: statusAt(a, now, quietAfter) })) })).sort((a, b) => b.last_seen - a.last_seen),
   };
 }
 
 /** The office as it was at time `t`. `events` are oldest first. */
-export function officeAt(events, t) {
+/** Append `fresh` (ascending) to `existing` (ascending), skipping any id already present. Returns `existing`. */
+export function appendEvents(existing, fresh) {
+  const seen = new Set(existing.map((e) => e.id));
+  for (const e of fresh) if (!seen.has(e.id)) { existing.push(e); seen.add(e.id); }
+  return existing;
+}
+
+export function officeAt(events, t, quietAfter) {
   const state = emptyState(), seen = [];
   for (const ev of events) {
     if (ev.ts > t) break;
     applyEvent(state, ev);
     seen.push(ev);
   }
-  return toDetail(state, t, seen.reverse());
+  return toDetail(state, t, seen.reverse(), quietAfter);
 }
 
 const GROUP = { terminal: "run", read: "read", search: "read", web: "read", write: "edit" };
@@ -76,7 +82,7 @@ const MAX_OPEN = 15 * 60;
  * One lane per agent, each with segments { from, to, group, ev } and marks { ts, kind }.
  * `events` are oldest first. `now` closes the step an agent is still in.
  */
-export function lanesOf(events, now) {
+export function lanesOf(events, now, quietAfter) {
   const lanes = new Map(), ended = new Map();
   const close = (lane, ts, max = MAX_OPEN) => {
     if (!lane.open) return;
@@ -104,7 +110,7 @@ export function lanesOf(events, now) {
     lane.open = { from: ev.ts, group, ev };
   }
   for (const lane of lanes.values()) {
-    const max = lane.agent_id === "main" || lane.open?.group === "wait" ? MAX_OPEN : QUIET_AFTER;
+    const max = lane.agent_id === "main" || lane.open?.group === "wait" ? MAX_OPEN : quietAfter;
     if (lane.open) lane.live = now - lane.open.from < max;
     close(lane, now, max);
     delete lane.open;

@@ -172,6 +172,7 @@ function otlpCost(session_id: string, cost_usd: number) {
 test("a session that spends its budget is stopped until the budget is raised", async () => {
   await hook("b1", "UserPromptSubmit", { prompt: "go" });
   assert.equal((await api("/api/budget", { session_id: "b1", usd: -1 })).status, 400);
+  assert.equal((await api("/api/budget", { session_id: "b1", usd: 0 })).status, 400, "matches CLI --budget > 0");
   assert.equal((await api("/api/budget", { session_id: "b1", usd: 0.05 })).status, 200);
 
   assert.equal((await call("POST", "/v1/logs", { body: otlpCost("b1", 0.06) })).status, 200);
@@ -196,10 +197,10 @@ test("telemetry arrives as JSON or protobuf, plain or gzipped", async () => {
     fetch(`http://127.0.0.1:${port}/v1/logs`, {
       method: "POST",
       headers: { "content-type": type, ...(gzip ? { "content-encoding": "gzip" } : {}) },
-      body: gzip ? gzipSync(body) : body,
+      body: gzip ? new Uint8Array(gzipSync(body)) : new Uint8Array(body),
     });
   const postRaw = (body: Buffer, headers: Record<string, string>) =>
-    fetch(`http://127.0.0.1:${port}/v1/logs`, { method: "POST", headers, body });
+    fetch(`http://127.0.0.1:${port}/v1/logs`, { method: "POST", headers, body: new Uint8Array(body) });
 
   const proto = await post(otlpProto([record]), "application/x-protobuf");
   assert.equal(proto.status, 200);
@@ -459,6 +460,31 @@ test("'Always allow' passes Claude Code's own suggestion back", async () => {
   }
 });
 
+test("Edit and Write approval cards show a live preview without storing file contents", async () => {
+  const close = await openPage();
+  try {
+    const edit = hook("pv1", "PermissionRequest", { tool_name: "Edit", tool_input: { file_path: "/tmp/shop/src/a.ts", old_string: "SECRET_OLD", new_string: "SECRET_NEW" } });
+    let p = await waitForApproval("pv1");
+    assert.equal(p.detail, "/tmp/shop/src/a.ts");
+    assert.equal(p.preview, "- SECRET_OLD\n+ SECRET_NEW");
+    await api("/api/decide", { id: p.id, choice: "allow" });
+    await edit;
+
+    const write = hook("pv2", "PermissionRequest", { tool_name: "Write", tool_input: { file_path: "/tmp/shop/src/b.ts", content: "SUPER_SECRET_CONTENT" } });
+    p = await waitForApproval("pv2");
+    assert.equal(p.detail, "/tmp/shop/src/b.ts");
+    assert.equal(p.preview, "SUPER_SECRET_CONTENT");
+    await api("/api/decide", { id: p.id, choice: "deny" });
+    await write;
+
+    const events = (await call("GET", "/api/project?name=shop&events=50")).json().events;
+    const saved = JSON.stringify(events.filter((e: any) => e.session_id === "pv1" || e.session_id === "pv2"));
+    assert.doesNotMatch(saved, /SECRET_OLD|SECRET_NEW|SUPER_SECRET_CONTENT/);
+  } finally {
+    close();
+  }
+});
+
 test("deny sends the user's reason; 'terminal' hands the question back", async () => {
   const close = await openPage();
   try {
@@ -486,9 +512,60 @@ test("Stop also answers a request that is waiting for approval", async () => {
     assert.equal(decision.behavior, "deny");
     assert.equal(decision.interrupt, true);
     assert.equal((await call("GET", "/api/project?name=shop")).json().approvals.length, 0);
+    assert.equal((await agentOf("p4", "main")).status, "stopped", "agent status updates to stopped instead of staying waiting");
   } finally {
     close();
   }
+});
+
+test("Stop on a Codex permission request marks stopped and keeps stop in force", async () => {
+  const close = await openPage();
+  try {
+    await codex("cp1", "UserPromptSubmit", { prompt: "go" });
+    await codex("cp1", "SubagentStart", { agent_id: "x1", agent_type: "default" });
+    const answer = codex("cp1", "PermissionRequest", { agent_id: "x1", tool_name: "Bash", tool_input: { command: "deploy" } });
+    await waitForApproval("cp1");
+    await api("/api/stop", { session_id: "cp1", agent_id: "x1" });
+    assert.equal((await answer).json().hookSpecificOutput.decision.behavior, "deny");
+    const a = await agentOf("cp1", "x1");
+    assert.deepEqual([a.status, a.stop_requested], ["stopped", 1]);
+    assert.equal(said(await codex("cp1", "PreToolUse", { agent_id: "x1", tool_name: "Bash", tool_input: { command: "ls" } })).permissionDecision, "deny");
+  } finally {
+    close();
+  }
+});
+
+test("a new prompt in session s1 doesn't clear loop count for session s10", async () => {
+  await hook("s10", "UserPromptSubmit", { prompt: "work" });
+  for (let i = 0; i < 3; i++) await call1("s10", "a1", "npm test");
+  await hook("s1", "UserPromptSubmit", { prompt: "unrelated session" });
+  const fourth = await call1("s10", "a1", "npm test");
+  assert.match(said(fourth).additionalContext ?? "", /4th time/, "s10 loop count stayed intact");
+});
+
+test("SSE Pages.send ignores closed or throwing responses without crashing", async () => {
+  const { Pages } = await import("../../src/server/pages.js");
+  const pages = new Pages();
+  const written: string[] = [];
+  const fake = (behavior: "ok" | "throw" | "ended") => {
+    const handlers = new Map<string, () => void>();
+    return {
+      writableEnded: behavior === "ended",
+      destroyed: false,
+      writeHead() {},
+      write(chunk: string) { if (behavior === "throw") throw new Error("EPIPE"); written.push(chunk); },
+      on(ev: string, fn: () => void) { handlers.set(ev, fn); },
+      end() { this.writableEnded = true; },
+    } as any;
+  };
+  pages.add(fake("ok"));
+  pages.add(fake("throw"));
+  pages.add(fake("ended"));
+  assert.doesNotThrow(() => pages.send({ kind: "event" }));
+  assert.equal(pages.watching, true);
+  assert.ok(written.some((c) => c.includes('"kind":"event"')));
+  pages.close();
+  assert.equal(pages.watching, false);
 });
 
 test("open requests on every floor are listed together", async () => {

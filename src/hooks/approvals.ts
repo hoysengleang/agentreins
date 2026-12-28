@@ -12,6 +12,8 @@ export type Question = {
   kind: "permission" | "loop";
   session_id: string; agent_id: string; agent_type?: string; project: string;
   tool?: string; detail: string;
+  /** In-memory preview (e.g. Edit/Write snippet) shown only on the live card, never stored in SQLite. */
+  preview?: string;
   /** How often a repeated call was made. */
   times?: number;
   /** The tool's own "always allow" suggestion. Only its label goes to the page. */
@@ -45,8 +47,7 @@ export class Approvals {
   ask(question: Question, res: ServerResponse): Promise<Answer> {
     return new Promise((resolve) => {
       const now = Date.now() / 1000, id = randomUUID();
-      const drop = () => { if (!res.writableEnded) settle({ choice: "none" }); };
-      const timer = setTimeout(() => settle({ choice: "none" }), this.waitSeconds * 1000);
+      let timer: NodeJS.Timeout;
       const settle = (answer: Answer) => {
         if (!this.held.delete(id)) return;
         clearTimeout(timer);
@@ -55,10 +56,17 @@ export class Approvals {
         this.record(question, answer);
         this.pages.send({ kind: "approval" });
       };
+      const drop = () => { if (!res.writableEnded) settle({ choice: "none" }); };
+      timer = setTimeout(() => settle({ choice: "none" }), this.waitSeconds * 1000);
       res.on("close", drop);
       this.held.set(id, { ...question, id, created: now, expires: now + this.waitSeconds, settle });
       this.pages.send({ kind: "approval" });
     });
+  }
+
+  /** Settle everything still held, so a shutdown never leaves a hook waiting for an answer. */
+  close(): void {
+    for (const q of [...this.held.values()]) q.settle({ choice: "none" });
   }
 
   /** The user's answer from the page. Returns what went wrong, if anything. */
@@ -82,7 +90,7 @@ export class Approvals {
     const yes = choice === "allow" || choice === "always";
     const ev: AgentEvent = {
       v: 0, ts: Date.now() / 1000, source: "agentreins", project: q.project, session_id: q.session_id, agent_id: q.agent_id,
-      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: q.detail.slice(0, 200), decision: yes ? "allow" : "deny",
+      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: q.detail.slice(0, 200), decision: choice === "stop" ? "stop" : yes ? "allow" : "deny",
       reason: choice === "always" ? `Always allow ${q.always?.label ?? ""}`.trim() : choice === "stop" ? STOPPED : choice === "none" ? "Nobody answered, so it was told to try something else" : message,
     };
     ev.id = this.store.record(ev, null);

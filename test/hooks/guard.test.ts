@@ -58,11 +58,29 @@ test("editing a file is progress, so testing after each edit is not a loop", () 
     call("Bash", { command: write });
     assert.equal(call("Bash", { command: "npm test" }), 1, write);
   }
-  for (const read of ["npm test -- cart 2>&1", "npm test > /dev/null", "ls 2>/dev/null", "git log"]) {
+  w.forget("a");
+  for (const read of ["npm test -- cart 2>&1", "npm test > /dev/null", "ls 2>/dev/null", "git log", "git stash list", "git stash show", 'npm test --filter "x>0"', 'echo "a > b"']) {
     const before = call("Bash", { command: "npm test" });
     call("Bash", { command: read });
     assert.equal(call("Bash", { command: "npm test" }), before + 1, read);
   }
+  for (const write of ["git stash", "git stash pop", "git stash -u", "git stash -m wip"]) {
+    call("Bash", { command: "npm test" });
+    call("Bash", { command: write });
+    assert.equal(call("Bash", { command: "npm test" }), 1, write);
+  }
+});
+
+test("comments, PowerShell, reordered keys, and alternating A-B loops are handled", () => {
+  const w = new LoopWatch(8);
+  assert.equal(coreCommand("./check.sh # retry 2", "/w/app"), coreCommand("./check.sh", "/w/app"));
+  assert.notEqual(coreCommand('echo "# keep"', "/w/app"), coreCommand("echo", "/w/app"));
+  assert.notEqual(coreCommand("curl https://example.com#frag", "/w/app"), coreCommand("curl https://example.com", "/w/app"));
+  assert.deepEqual([1, 2].map((i) => w.count("p", "PowerShell", { command: i === 1 ? "npm test" : "sleep 2; npm test" }, "/w/app")), [1, 2]);
+  assert.deepEqual([w.count("k", "Read", { a: 1, b: 2 }), w.count("k", "Read", { b: 2, a: 1 })], [1, 2]);
+  const ab: number[] = [];
+  for (let i = 0; i < 8; i++) ab.push(w.count("ab", "Bash", { command: i % 2 ? "echo b" : "echo a" }));
+  assert.deepEqual(ab, [1, 1, 2, 2, 3, 3, 4, 4]);
 });
 
 test("a sleep, an echo or a cd to the same folder doesn't make it a new call", () => {
@@ -120,7 +138,33 @@ test("a repeated call gets advice, then a question, then a no, then a stop", () 
 
 test("the count starts afresh when told to", () => {
   const w = new LoopWatch(8), call = (who: string) => w.count(who, "Bash", { command: "ls" });
-  call("s1:a"); call("s1:b"); call("s2:a");
-  w.forget("s1:");
-  assert.deepEqual([call("s1:a"), call("s1:b"), call("s2:a")], [1, 1, 2]);
+  call("s1:a"); call("s1:b"); call("s10:a"); call("s2:a");
+  w.forget("s1");
+  assert.deepEqual([call("s1:a"), call("s1:b"), call("s10:a"), call("s2:a")], [1, 1, 2, 2], "session prefix doesn't collide");
+  call("s1:a1"); call("s1:a10");
+  w.forget("s1:a1");
+  assert.deepEqual([call("s1:a1"), call("s1:a10")], [1, 2], "agent prefix doesn't collide");
+});
+
+test("hostile tool input can't blow the loop watcher's stack or CPU", () => {
+  const w = new LoopWatch(8);
+  let deep: any = "leaf";
+  for (let i = 0; i < 10000; i++) deep = { deep };
+  assert.equal(w.count("a", "Read", deep), 1, "deeply nested input hashes");
+  const huge = { ...Object.fromEntries(Array.from({ length: 5000 }, (_, i) => ["k" + i, "v" + i])) };
+  assert.equal(w.count("a", "Read", huge), 1, "huge input hashes");
+  assert.equal(w.count("a", "Read", huge), 2, "huge input hashes deterministically");
+  const x = { b: 1, a: 2, c: { e: 3, d: 4 } }, y = { a: 2, c: { d: 4, e: 3 }, b: 1 };
+  assert.equal(w.count("b", "Read", x), 1);
+  assert.equal(w.count("b", "Read", y), 2, "reordered keys still hash identically");
+});
+
+test("a comment on one line doesn't hide the commands on later lines", () => {
+  assert.notEqual(coreCommand("./run.sh\n# build step\n./one.sh", "/w/app"), coreCommand("./run.sh\n# build step\n./two.sh", "/w/app"), "different later lines must not collapse to one call");
+  assert.equal(coreCommand("./check.sh # retry 2", "/w/app"), coreCommand("./check.sh", "/w/app"), "a trailing single-line comment is still peeled");
+});
+
+test("long inputs that share their first 4 KB stay apart", () => {
+  const w = new LoopWatch(8), a = "x".repeat(5000) + "1", b = "x".repeat(5000) + "2";
+  assert.deepEqual([w.count("l", "Read", { file_path: a }), w.count("l", "Read", { file_path: b })], [1, 1], "the 4 KB clip must not make two inputs look the same");
 });

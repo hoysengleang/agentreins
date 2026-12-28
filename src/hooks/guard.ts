@@ -75,8 +75,10 @@ export const DEFAULT_LOOP = 8;
 /** Tools that are meant to be called again and again while something else finishes. */
 const POLLING = /^(BashOutput|TaskOutput|TaskGet|TaskList|Monitor|ScheduleWakeup|AskUserQuestion|write_stdin|wait|wait_agent)$/;
 const WRITING = /^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/;
+const SHELL = /^(Bash|PowerShell)$/;
 /** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. */
-const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+)*-i|\b(tee|mv|cp|rm|patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash)\b/;
+const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+)*-i|\b(tee|mv|cp|rm|patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
+const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
 /** How many recent calls are looked at, per repeat allowed. Three finds loops of up to three different calls. */
 const WINDOW = 3;
 const MAX_AGENTS = 1000;
@@ -90,16 +92,40 @@ const CD_FIRST = new RegExp(String.raw`^cd[ \t]+(?:"([^"$\x60\\]+)"|'([^']+)'|([
 /** Longer commands are compared as they are. */
 const MAX_PEEL = 2000;
 
+/** Drop a trailing unquoted shell comment so `# retry 2` doesn't make the same command look new. A multi-line command is left alone: a `#` on one line must not hide the commands on the lines after it. */
+function stripComment(s: string): string {
+  if (s.includes("\n")) return s;
+  let quote: string | null = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === "\\" && quote === '"') i++; else if (c === quote) quote = null; }
+    else if (c === "'" || c === '"') quote = c;
+    else if (c === "#" && i > 0 && /\s/.test(s[i - 1])) return s.slice(0, i).trimEnd();
+  }
+  return s;
+}
+
+/** Deterministic JSON string so reordered object keys hash identically. Only depth is capped (to stop the stack), never length or width: truncating would make two different inputs hash the same. */
+function stableJson(v: unknown, depth = 0): string {
+  if (!v || typeof v !== "object") return JSON.stringify(v ?? null);
+  if (depth >= MAX_STABLE_DEPTH) return "\"[too deep]\"";
+  if (Array.isArray(v)) return "[" + v.map((x) => stableJson(x, depth + 1)).join(",") + "]";
+  const keys = Object.keys(v).sort();
+  return "{" + keys.map((k) => JSON.stringify(k) + ":" + stableJson((v as Record<string, unknown>)[k], depth + 1)).join(",") + "}";
+}
+const MAX_STABLE_DEPTH = 20;
+
 /**
- * What a shell command really does, and where. A sleep, an echo or "2>&1" around the same command doesn't make it a
- * new one. The folder does: the same tests in another package are another call.
+ * What a shell command really does, and where. A sleep, an echo, "2>&1" or a trailing comment around the same
+ * command doesn't make it a new one. The folder does: the same tests in another package are another call.
  */
 export function coreCommand(command: string, cwd = ""): string {
   let what = command.trim(), dir = cwd && resolve(cwd);
   if (what.length > MAX_PEEL) return `${dir}\0${what}`;
+  what = stripComment(what);
   for (let before = ""; before !== what; ) {
     before = what;
-    what = what.replace(FILLER_FIRST, "").replace(FILLER_LAST, "").replace(/\s*2>&1$/, "").replace(/\s*;$/, "");
+    what = stripComment(what.replace(FILLER_FIRST, "").replace(FILLER_LAST, "").replace(/\s*2>&1$/, "").replace(/\s*;$/, ""));
     const cd = CD_FIRST.exec(what);
     if (cd) { dir = resolve(dir || "/", cd[1] ?? cd[2] ?? cd[3]); what = what.slice(cd[0].length); }
   }
@@ -115,11 +141,11 @@ export class LoopWatch {
   /** How often this agent has now made this same call since it last changed a file. `cwd` is the folder it works in. */
   count(agent: string, tool: string | undefined, input: unknown, cwd?: string): number {
     if (!this.max || !tool || POLLING.test(tool)) return 0;
-    const command = tool === "Bash" && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
-    const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : JSON.stringify(input ?? null))).digest("base64").slice(0, 12);
+    const command = SHELL.test(tool) && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
+    const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : stableJson(input))).digest("base64").slice(0, 12);
     const list = this.recent.get(agent) ?? [];
     this.recent.delete(agent); // re-added below, so the map stays ordered by last use
-    const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command));
+    const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command.replace(QUOTED, "")));
     if (writes && !list.includes(key)) list.length = 0; // a new edit is progress
     list.push(key);
     if (list.length > this.max * WINDOW) list.shift();
@@ -130,7 +156,9 @@ export class LoopWatch {
 
   /** Start counting afresh for one agent, or for everyone whose key starts with `prefix`. */
   forget(prefix: string): void {
-    for (const k of this.recent.keys()) if (k.startsWith(prefix)) this.recent.delete(k);
+    if (this.recent.delete(prefix)) return;
+    const ns = prefix.endsWith(":") ? prefix : prefix + ":";
+    for (const k of this.recent.keys()) if (k.startsWith(ns)) this.recent.delete(k);
   }
 }
 

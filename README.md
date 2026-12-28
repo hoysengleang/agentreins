@@ -74,6 +74,7 @@ A small test with a small model. Setup, more results and how to repeat it: [docs
 | --- | --- |
 | Big desk | The lead: your Claude Code or Codex session |
 | Small desks, cord to the lead | Its sub-agents. The cord turns amber near a limit |
+| Label at a desk | Who sits there and what they spent (needs `cost on`) |
 | Ring that fills up | How much of its limit an agent has used |
 | Raised hand, amber ring | Has a question for you |
 | Grey, red ring | Stopped |
@@ -113,11 +114,11 @@ Installed it with `npm install -g agentreins-office`? Then the command is just `
 | --- | --- | --- |
 | Watch, timeline, replay | Yes | Yes |
 | Limits in minutes and tool calls, loop brake | Yes | Yes |
-| Limits in dollars, budgets, tokens | Yes, with `cost on` | No: Codex hooks don't report cost |
+| Limits in dollars, budgets, tokens | Yes, with `cost on` | Not yet: Codex doesn't report dollars, and its token counts aren't read yet |
 | Stop | Ends the agent's turn | Refuses every further tool call |
-| Approve or deny | Yes | Yes, not tried with a live Codex yet |
+| Approve or deny | Yes | Yes |
 
-Tested with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also pass on macOS and Windows, but it hasn't been used with a live agent there yet. On Windows, Claude Code needs Git Bash (part of Git for Windows) to run the hooks.
+Tested live with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also pass on macOS and Windows, but it hasn't been used with a live agent there yet. On Windows, Claude Code needs Git Bash (part of Git for Windows) to run the hooks.
 
 ## What it stores
 

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { bold, dim, rows, RUN } from "../term.js";
+import { writeJsonAtomic } from "./files.js";
 
 /**
  * Claude Code ignores telemetry variables in a project's .claude/settings*.json, so cost tracking
@@ -55,8 +56,7 @@ export function costOn(port: number, file = userSettingsPath()): void {
   }
 
   Object.assign(env, wanted);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+  writeJsonAtomic(file, settings);
   console.log(`\n  ${bold("Cost tracking is on")}. Restart Claude Code to apply.\n`);
   console.log(`  Added to ${file}:`);
   rows(Object.entries(wanted));
@@ -74,6 +74,6 @@ export function costOff(file = userSettingsPath()): void {
   }
   for (const k of Object.keys(telemetryEnv(0))) delete env[k];
   if (Object.keys(env).length === 0) delete settings.env;
-  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+  writeJsonAtomic(file, settings);
   console.log(`Cost tracking off. Removed agentreins telemetry settings from ${file}. Restart Claude Code to apply.`);
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { init, remove } from "../../src/setup/init.js";
@@ -117,4 +117,5 @@ test("--codex connects Codex with a command that never fails when the office is 
   assert.equal(existsSync(join(dir, ".claude")), false);
   remove({ dir, shared: false, codex: true });
   assert.deepEqual(saved(), { hooks: { Stop: [{ hooks: [theirs] }] } });
+  assert.deepEqual(readdirSync(join(dir, ".codex")), ["hooks.json"], "no leftover temp files");
 });

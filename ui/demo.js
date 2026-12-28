@@ -1,6 +1,6 @@
 // A made-up office that runs only in this page, so you can look around before connecting a project.
 // It answers the same calls as the real server (see request()) and touches nothing on your machine.
-import { QUIET_AFTER, emptyState, applyEvent, toDetail } from "./timeline/replay.js";
+import { emptyState, applyEvent, toDetail } from "./timeline/replay.js";
 import { LIMITS, limitShare } from "./lib/labels.js";
 
 const SHOP = "demo-shop", API = "demo-api";
@@ -23,6 +23,8 @@ const ASKS = [
 ];
 const LOOP = { kind: "loop", tool: "Bash", detail: "npm test -- checkout", times: 8 };
 const NO_LIMITS = { usd: null, minutes: null, calls: null };
+/** The demo office is made-up and offline; it uses its own value. The real server serves the same number in /api/project. */
+const DEMO_QUIET_AFTER = 600;
 const now = () => Date.now() / 1000;
 
 export class DemoOffice {
@@ -53,7 +55,7 @@ export class DemoOffice {
   withLimits(project, a) {
     if (a.agent_id === "main") return { ...a, limits: null };
     const own = a.own ?? NO_LIMITS, all = this.limits[project];
-    const until = a.status === "running" || a.status === "waiting" ? now() : a.status === "quiet" ? a.last_seen + QUIET_AFTER : a.last_seen;
+    const until = a.status === "running" || a.status === "waiting" ? now() : a.status === "quiet" ? a.last_seen + DEMO_QUIET_AFTER : a.last_seen;
     return {
       ...a, limit_usd: own.usd, limit_minutes: own.minutes, limit_calls: own.calls,
       limits: Object.fromEntries(LIMITS.map(({ key }) => [key, own[key] ?? all[key]])),
@@ -181,7 +183,7 @@ export class DemoOffice {
   /** The server's API, answered from memory. */
   async request(path, body) {
     const url = new URL(path, "http://demo"), q = url.searchParams;
-    const all = toDetail(this.state, now());
+    const all = toDetail(this.state, now(), [], DEMO_QUIET_AFTER);
     if (url.pathname === "/api/projects") {
       return [SHOP, API].map((project) => {
         const mine = all.sessions.filter((s) => s.project === project), agents = mine.filter((s) => !s.ended).flatMap((s) => s.agents);
@@ -192,10 +194,10 @@ export class DemoOffice {
     if (url.pathname === "/api/project") {
       const name = q.get("name"), events = this.events.filter((e) => e.project === name).slice(-Number(q.get("events") ?? 300)).reverse();
       const sessions = all.sessions.filter((s) => s.project === name).map((s) => ({ ...s, agents: s.agents.map((a) => this.withLimits(name, a)) }));
-      return structuredClone({ ...all, events, sessions, limits: this.limits[name], approvals: this.pending.filter((p) => p.project === name) });
+      return structuredClone({ ...all, events, sessions, limits: this.limits[name], approvals: this.pending.filter((p) => p.project === name), quiet_after: DEMO_QUIET_AFTER });
     }
     if (url.pathname === "/api/agents" && !body) {
-      return { project: [{ name: "test-runner", description: "Runs the tests and fixes failures. Use after code changes.", tools: "Read, Edit, Bash", scope: "project" }], personal: [{ name: "web-reader", description: "Reads documentation and articles, then reports back.", tools: "WebFetch, WebSearch", model: "haiku", scope: "personal" }], tools: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"], models: ["inherit", "sonnet", "opus", "haiku"], projectDir: null };
+      return { project: [{ name: "test-runner", description: "Runs the tests and fixes failures. Use after code changes.", tools: "Read, Edit, Bash", scope: "project" }], personal: [{ name: "web-reader", description: "Reads documentation and articles, then reports back.", tools: "WebFetch, WebSearch", model: "haiku", scope: "personal" }], tools: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"], models: ["inherit", "sonnet", "opus", "haiku", "fable"], projectDir: null };
     }
     if (url.pathname === "/api/agents") throw new Error("This is the demo office, so nobody can be hired here. Connect a project first.");
     const entry = this.state.get(body?.session_id);

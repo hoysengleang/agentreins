@@ -1,6 +1,7 @@
 // Points out what a permission request would do, so the risky part isn't missed in a long command.
 // These are hints from simple patterns. No hint does NOT mean a command is safe, and the page never says so.
 
+/** @type {[RegExp, string][]} */
 const COMMAND = [
   [/(?<![\w-])rm\s+(?!--help)\S|\brmdir\b|\bshred\b|\bgit\s+clean\b|\bfind\b.*\s-delete\b/, "Deletes files"],
   [/\bsudo\b|\bdoas\b/, "Runs as administrator"],
@@ -13,9 +14,10 @@ const COMMAND = [
   [/\bch(mod|own|grp)\b/, "Changes file permissions"],
   [/\b(drop|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b/i, "Deletes database records"],
   [/\bcurl\b[^;&|]*\s(-d|--data\S*|-F|--form\S*|-T|--upload-file|(-X|--request)\s*(POST|PUT|PATCH|DELETE))\b|\b(scp|rsync)\b[^;&|]*\s\S+:\S*/, "Sends data over the network"],
+  [/\bgit\s+(push|commit)\b[^;&|]*\s--no-verify\b/, "Skips git hooks"],
   [/\bkill(all)?\b|\bpkill\b|\bsystemctl\s+(stop|restart|disable)\b/, "Stops running programs"],
 ];
-const SENSITIVE = /(^|[\s/"'=<>])(\.env(\.\w+)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|id_(rsa|ed25519)\S*|credentials(\.\w+)?|\.(ba|z)shrc|\.git\/(hooks|config)|\.github\/workflows|\.claude\/settings\S*)($|[\s/"';|&)])/;
+const SENSITIVE = /(^|[\s/"'=<>])(\.env(\.\w+)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.pypirc|\.docker\/config\.json|kubeconfig|\.kube\/config|id_(rsa|ed25519)\S*|[\w.-]+\.(pem|key)|credentials(\.\w+)?|\.(ba|z)shrc|\.git\/(hooks|config)|\.github\/workflows|\.claude\/settings\S*|\.codex\/(config|auth|hooks)\S*)($|[\s/"';|&)])/;
 
 /** Short, plain warnings for a request. An empty list means "nothing recognised", not "safe". */
 export function cautions(tool, detail) {

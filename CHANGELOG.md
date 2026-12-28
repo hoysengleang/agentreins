@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.5 (2026-12-28)
+
+- **Every desk shows what its agent spent.** The amount changes color from 80% of the agent's dollar limit. Needs `cost on`. Not for Codex yet. Thanks to a reader on dev.to for the idea.
+- **See an edit before you approve it.** The request card shows the change itself, up to 2,000 characters. It is never saved.
+- **Stop on a request card marks the agent as stopped,** and its clock stays still.
+- **The loop brake catches more, with fewer mistakes.** A new `# comment` no longer makes the same command look new, PowerShell is covered, and `git stash list` or a quoted `>` no longer counts as changing a file.
+- **Bursts of events no longer leave gaps** on the page.
+- **Safer settings files.** They are replaced in one step, so a crash can't leave one half-written.
+- **Closing the office** answers waiting requests first.
+- **Staff in a subfolder:** agents from every folder up to the repo root are listed, and new ones are saved at the root.
+- New warnings for `--no-verify` and for key, Docker, Kubernetes and Codex files.
+- A budget must be above $0.
+
 ## 0.1.4 (2026-12-27)
 
 - **A sub-agent that goes silent says "No news".** If its finish never reached the office, it stayed "working" and its minutes kept counting until the session ended. Now, after 10 minutes without news, its clock stands still and it no longer counts as working. It isn't called finished, because a long command is silent too: when that command's result arrives, its time still counts. Thanks to a reader on dev.to for pointing this out.

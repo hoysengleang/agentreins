@@ -2,9 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
-import { STATUS, activityOf, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
-import { lanesOf, officeAt } from "../../ui/timeline/replay.js";
-import { Store } from "../../src/store.js";
+import { STATUS, activityOf, deskSpend, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
+import { appendEvents, lanesOf, officeAt } from "../../ui/timeline/replay.js";
+import { QUIET_AFTER, Store } from "../../src/store.js";
 import type { AgentEvent, EventType } from "../../src/events/normalize.js";
 
 const ev = (ts: number, type: EventType, extra: Partial<AgentEvent> = {}): AgentEvent =>
@@ -24,9 +24,18 @@ test("risky commands get a plain warning", () => {
     ["npm publish", ["Publishes a release"]],
     ["psql -c 'DROP TABLE users'", ["Deletes database records"]],
     ["cat .env", ["Touches .env"]],
+    ["git push --no-verify origin main", ["Pushes to a remote", "Skips git hooks"]],
+    ["git commit --no-verify -m fix", ["Skips git hooks"]],
+    ["cat server.pem", ["Touches server.pem"]],
+    ["cat private.key", ["Touches private.key"]],
+    ["cat .pypirc", ["Touches .pypirc"]],
+    ["cat .docker/config.json", ["Touches .docker/config.json"]],
+    ["cat .kube/config", ["Touches .kube/config"]],
+    ["cat .codex/hooks.json", ["Touches .codex/hooks.json"]],
   ];
   for (const [command, expected] of cases) assert.deepEqual(cautions("Bash", command), expected, command);
   assert.deepEqual(cautions("Edit", "/home/a/shop/.github/workflows/ci.yml"), ["Touches .github/workflows"]);
+  assert.deepEqual(cautions("Bash", "git push -n origin main"), ["Pushes to a remote"], "dry-run -n does not skip hooks");
 });
 
 test("everyday commands don't get one", () => {
@@ -46,6 +55,16 @@ test("every sub-agent in a team gets its own first name and keeps it", () => {
   // someone joining later doesn't rename the people already there
   const before = teamNames(agents.slice(0, 5));
   for (const [id, name] of before) assert.equal(names.get(id), name);
+});
+
+test("a desk shows what its agent spent, and warns near its dollar limit", () => {
+  const limits = { usd: 0.5, minutes: null, calls: null };
+  assert.deepEqual(deskSpend({ cost_usd: 1.234, limits: null }), { text: "$1.23", tone: "ok" });
+  assert.deepEqual(deskSpend({ cost_usd: 0.004, limits }), { text: "<$0.01", tone: "ok" });
+  assert.deepEqual(deskSpend({ cost_usd: 0.4, limits }), { text: "$0.40", tone: "near" });
+  assert.equal(deskSpend({ cost_usd: 0.6, limits })?.tone, "over");
+  assert.equal(deskSpend({ cost_usd: 0, limits }), null, "no cost known: nothing, not $0");
+  assert.equal(deskSpend(officeAt([ev(1, "tool_call")], 2, QUIET_AFTER).sessions[0].agents[0]), null, "replay doesn't know the cost");
 });
 
 test("labels say what an agent is doing", () => {
@@ -87,22 +106,22 @@ test("replay shows the same office the server stored, at every step", () => {
   for (const e of DAY) {
     store.record(e, null);
     if (e.decision === "stop") store.markStopped(e.session_id, e.agent_id); // as the server does
-    const [saved] = store.project("shop", 300, 0, e.ts).sessions, [replayed] = officeAt(DAY, e.ts).sessions;
+    const [saved] = store.project("shop", 300, 0, e.ts).sessions, [replayed] = officeAt(DAY, e.ts, QUIET_AFTER).sessions;
     assert.deepEqual(replayed.agents.map(pick).sort(byId), saved.agents.map(pick).sort(byId), `after ${e.type} at ${e.ts}`);
     assert.deepEqual([replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.task, saved.ended, saved.started, saved.last_seen]);
   }
 });
 
 test("replay shows only what had happened by then", () => {
-  assert.equal(officeAt(DAY, 99).sessions.length, 0);
-  const then = officeAt(DAY, 113);
+  assert.equal(officeAt(DAY, 99, QUIET_AFTER).sessions.length, 0);
+  const then = officeAt(DAY, 113, QUIET_AFTER);
   assert.equal(then.sessions[0].agents.find((a: any) => a.agent_id === "a1").status, "waiting");
   assert.equal(then.events[0].ts, 112); // newest first, like the API
   assert.equal(then.sessions[0].agents.some((a: any) => a.agent_id === "b2"), false);
 });
 
 test("the timeline has a lane per agent, lead first", () => {
-  const lanes = lanesOf(DAY, 200);
+  const lanes = lanesOf(DAY, 200, QUIET_AFTER);
   assert.deepEqual(lanes.map((l: any) => l.agent_id), ["main", "a1", "b2"]);
   const a1 = lanes[1];
   assert.deepEqual(a1.segments.map((s: any) => [s.from, s.to, s.group]), [
@@ -113,16 +132,16 @@ test("the timeline has a lane per agent, lead first", () => {
 });
 
 test("a finished agent stays finished in replay and on the timeline", () => {
-  const a1 = (t: number) => officeAt(DAY, t).sessions[0].agents.find((a: any) => a.agent_id === "a1").status;
+  const a1 = (t: number) => officeAt(DAY, t, QUIET_AFTER).sessions[0].agents.find((a: any) => a.agent_id === "a1").status;
   assert.deepEqual([139, 140, 141, 155].map(a1), ["running", "done", "done", "done"]);
 
   const back = [...DAY.slice(0, -2), ev(145, "tool_call", { agent_id: "a1", agent_type: "Explore", tool: "Read" }), ev(148, "agent_stop", { agent_id: "a1", agent_type: "Explore" })];
-  const lane = lanesOf(back, 200).find((l: any) => l.agent_id === "a1");
+  const lane = lanesOf(back, 200, QUIET_AFTER).find((l: any) => l.agent_id === "a1");
   assert.deepEqual(lane.segments.slice(-2).map((s: any) => [s.from, s.to, s.group]), [[134, 140, "think"], [145, 148, "read"]]);
 });
 
 test("an agent that went silent doesn't look busy forever", () => {
-  const [lane] = lanesOf([ev(100, "tool_call", { tool: "Bash" })], 100 + 6 * 3600);
+  const [lane] = lanesOf([ev(100, "tool_call", { tool: "Bash" })], 100 + 6 * 3600, QUIET_AFTER);
   assert.equal(lane.segments[0].to, 100 + 15 * 60);
 });
 
@@ -135,9 +154,9 @@ test("replay and the server agree on who has no news", () => {
   for (const wait of [0, 599, 600, 601, 1200, 86400]) {
     const now = 134 + wait, status = (d: any) => d.sessions[0].agents.map((a: any) => `${a.agent_id} ${a.status}`).sort();
     if (now < lost.at(-1)!.ts) continue; // the server only knows the present
-    assert.deepEqual(status(officeAt(lost, now)), status(store.project("shop", 300, 0, now)), `${wait}s after its last step`);
+    assert.deepEqual(status(officeAt(lost, now, QUIET_AFTER)), status(store.project("shop", 300, 0, now)), `${wait}s after its last step`);
   }
-  const a1 = (now: number) => officeAt(lost, now).sessions[0].agents.find((a: any) => a.agent_id === "a1");
+  const a1 = (now: number) => officeAt(lost, now, QUIET_AFTER).sessions[0].agents.find((a: any) => a.agent_id === "a1");
   assert.deepEqual([134 + 600, 134 + 601].map((t) => a1(t).status), ["running", "quiet"]);
 });
 
@@ -149,10 +168,16 @@ test("a sub-agent without news isn't called working or finished", () => {
   assert.equal(STATUS.quiet, "No news");
 });
 
+test("appendEvents never duplicates events from overlapping refreshes", () => {
+  const existing = [{ id: 1 }, { id: 2 }];
+  appendEvents(existing, [{ id: 2 }, { id: 3 }, { id: 3 }]);
+  assert.deepEqual(existing.map((e) => e.id), [1, 2, 3]);
+});
+
 test("on the timeline, a sub-agent's last step ends where its news does", () => {
   const step = ev(100, "tool_call", { agent_id: "a1", tool: "Bash" });
-  const [lost] = lanesOf([step], 100 + 6 * 3600);
+  const [lost] = lanesOf([step], 100 + 6 * 3600, QUIET_AFTER);
   assert.deepEqual([lost.segments[0].to, lost.live], [100 + 10 * 60, false]);
-  const [built] = lanesOf([step, ev(100 + 12 * 60, "tool_result", { agent_id: "a1", tool: "Bash" })], 100 + 12 * 60);
+  const [built] = lanesOf([step, ev(100 + 12 * 60, "tool_result", { agent_id: "a1", tool: "Bash" })], 100 + 12 * 60, QUIET_AFTER);
   assert.equal(built.segments[0].to, 100 + 12 * 60, "a long command that did finish is shown in full");
 });

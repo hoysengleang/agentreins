@@ -128,6 +128,49 @@ test("'stopped' sticks until a new prompt", () => {
   assert.equal(agent(s).status, "running");
 });
 
+test("late events on a stopped agent keep its work clock frozen", () => {
+  const s = new Store(":memory:"), who = { agent_id: "a1", agent_type: "Explore" };
+  s.record(ev("agent_start", { ...who, ts: 1_000 }), null);
+  s.record(ev("tool_call", { ...who, ts: 1_030, tool: "Bash", summary: "npm test" }), null);
+  s.record(ev("tool_call", { ...who, ts: 1_060, tool: "Bash", summary: "npm test", decision: "stop" }), null);
+  s.markStopped("s1", "a1");
+  assert.deepEqual(at(s, 1_500), ["stopped", 1]);
+
+  // In-flight tool_result arrives after stop (stop_requested is already 0 for Claude Code).
+  s.record(ev("tool_result", { ...who, ts: 1_090, tool: "Bash" }), null);
+  assert.deepEqual(at(s, 1_500), ["stopped", 1], "idle_since stays at stop time, clock doesn't resume");
+
+  // Starting the agent again resumes its clock without counting the stopped interval.
+  s.record(ev("agent_start", { ...who, ts: 2_000 }), null);
+  assert.deepEqual(at(s, 2_060), ["running", 2], "1 min before stop + 1 min after restart");
+
+  // A backwards clock event on an idle/stopped agent cannot make idle_s negative.
+  s.record(ev("stop", { ...who, ts: 2_100 }), null);
+  const idleBefore = agent(s, "a1", "s1", 2_100).idle_s;
+  s.record(ev("tool_call", { ...who, ts: 2_050, tool: "Read" }), null);
+  assert.equal(agent(s, "a1", "s1", 2_100).idle_s, idleBefore, "backwards delta clamped to 0");
+});
+
+test("incremental event fetches return oldest unseen events first with has_more", () => {
+  const s = new Store(":memory:");
+  for (let i = 1; i <= 5; i++) s.record(ev("tool_call", { tool: "Read", summary: `f${i}` }), null);
+  const first = s.project("shop", 2, 0);
+  assert.deepEqual(first.events.map((e: any) => e.summary), ["f5", "f4"]);
+  assert.equal(first.has_more, false);
+
+  const page1 = s.project("shop", 2, (first.events[0] as any).id - 4); // after f1
+  assert.deepEqual(page1.events.map((e: any) => e.summary), ["f3", "f2"], "oldest unseen batch, newest-first");
+  assert.equal(page1.has_more, true);
+
+  const page2 = s.project("shop", 2, (page1.events[0] as any).id); // after f3
+  assert.deepEqual(page2.events.map((e: any) => e.summary), ["f5", "f4"]);
+  assert.equal(page2.has_more, true);
+
+  const page3 = s.project("shop", 2, (page2.events[0] as any).id); // after f5
+  assert.deepEqual(page3.events, []);
+  assert.equal(page3.has_more, false);
+});
+
 test("a stopped tool call is not counted", () => {
   const s = new Store(":memory:");
   s.record(ev("tool_call", { tool: "Bash", summary: "rm -rf build", decision: "stop" }), null);
