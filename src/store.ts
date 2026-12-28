@@ -308,14 +308,15 @@ export class Store {
   /** Set an agent's totals so far, for a source that counts up by itself. Returns false if nothing changed. */
   setUsage(c: CostRecord): boolean {
     return this.together(() => {
-      const a = this.sql(`SELECT cost_usd FROM agents WHERE session_id = ? AND agent_id = ?`).get(c.session_id, c.agent_id) as { cost_usd: number } | undefined;
-      if (!a) return false;
+      // Plain ? only: Node 22.13 can't bind numbered parameters.
+      const now = [c.cost_usd, c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens];
       const r = this.sql(
-        `UPDATE agents SET model = COALESCE(?1, model), cost_usd = ?2, input_tokens = ?3, output_tokens = ?4, cache_read_tokens = ?5, cache_creation_tokens = ?6
-         WHERE session_id = ?7 AND agent_id = ?8 AND (cost_usd != ?2 OR input_tokens != ?3 OR output_tokens != ?4 OR cache_read_tokens != ?5 OR model IS NOT COALESCE(?1, model))`,
-      ).run(c.model ?? null, c.cost_usd, c.input_tokens, c.output_tokens, c.cache_read_tokens, c.cache_creation_tokens, c.session_id, c.agent_id);
+        `UPDATE agents SET model = COALESCE(?, model), cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?
+         WHERE session_id = ? AND agent_id = ?
+           AND (model IS NOT COALESCE(?, model) OR cost_usd != ? OR input_tokens != ? OR output_tokens != ? OR cache_read_tokens != ? OR cache_creation_tokens != ?)`,
+      ).run(c.model ?? null, ...now, c.session_id, c.agent_id, c.model ?? null, ...now);
       if (!Number(r.changes)) return false;
-      this.sql(`UPDATE sessions SET cost_usd = (SELECT SUM(cost_usd) FROM agents WHERE session_id = ?1) WHERE session_id = ?1`).run(c.session_id);
+      this.sql(`UPDATE sessions SET cost_usd = (SELECT SUM(cost_usd) FROM agents WHERE session_id = ?) WHERE session_id = ?`).run(c.session_id, c.session_id);
       return true;
     });
   }
