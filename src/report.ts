@@ -1,7 +1,7 @@
 // `agentreins report`: one project's last days in a few lines. Did the brakes step in at the right moments?
 // It only reads the history, so it works with the office open or closed.
 import { existsSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { STOPPED } from "./hooks/approvals.js";
 import { usd } from "./hooks/hooks.js";
@@ -56,8 +56,9 @@ export function read(dbPath: string, project: string, days: number): Report {
 /** The project a folder belongs to: the one last worked on there, or the one with the folder's name. */
 function projectOf(dbPath: string, dir: string, name?: string): { project?: string; known: string[] } {
   return open(dbPath, (db) => {
-    const known = (db.prepare(`SELECT project FROM sessions GROUP BY project ORDER BY MAX(last_seen) DESC`).all() as { project: string }[]).map((r) => r.project);
-    const here = db.prepare(`SELECT project FROM sessions WHERE cwd = ? ORDER BY last_seen DESC LIMIT 1`).get(dir) as { project: string } | undefined;
+    const worked = db.prepare(`SELECT project, cwd FROM sessions GROUP BY project, cwd ORDER BY MAX(last_seen) DESC`).all() as { project: string; cwd: string | null }[];
+    const known = [...new Set(worked.map((w) => w.project))];
+    const here = worked.find((w) => w.cwd && relative(w.cwd, dir) === ""); // as paths: on Windows c:\Shop and C:/shop are one folder
     const wanted = name ?? here?.project ?? basename(dir);
     return { project: known.includes(wanted) ? wanted : undefined, known };
   });

@@ -118,6 +118,8 @@ test("a project is found by its folder, its folder's name, or --project", () => 
   const dbPath = history();
   assert.match(run({ dbPath, dir: "/anywhere/api", days: 14 }).text, /api, last 14 days/);
   assert.match(run({ dbPath, dir: "/work/shop-app", project: "api", days: 14 }).text, /api, last 14 days/);
+  assert.match(run({ dbPath, dir: "/work/api/../shop-app/", days: 14 }).text, /shop, last 14 days/);
+  if (process.platform === "win32") assert.match(run({ dbPath, dir: "\\WORK\\Shop-App", days: 14 }).text, /shop, last 14 days/, "Windows doesn't care about case or slashes");
   const none = run({ dbPath, dir: "/work/nothing-here", days: 14 });
   assert.equal(none.ok, false);
   assert.match(none.text, /nothing-here[^]*api, shop[^]*--project/);
