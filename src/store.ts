@@ -184,8 +184,8 @@ export const BRAKES = `
 SELECT b.id, b.ts, b.session_id, b.agent_id, a.agent_type, b.kind, b.step, b.mark, e.tool, e.summary, e.reason
 FROM brakes b JOIN events e ON e.id = b.event_id LEFT JOIN agents a ON a.session_id = b.session_id AND a.agent_id = b.agent_id
 WHERE b.project = ?`;
-/** How many brakes the page shows. */
-const MAX_BRAKES = 200;
+/** How many brakes the page gets, unless it asks for older ones too. */
+const BRAKES_SHOWN = 200;
 
 export class Store {
   private db: DatabaseSync;
@@ -502,8 +502,9 @@ export class Store {
   }
 
   /** One project for the page. `after` leaves out events the page already has. */
-  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000) {
+  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000, brakeLimit = BRAKES_SHOWN) {
     const limits = this.projectLimits(project);
+    const brakes = this.sql(`SELECT COUNT(*) AS total, COALESCE(SUM(mark IS NULL), 0) AS unmarked FROM brakes WHERE project = ?`).get(project) as { total: number; unmarked: number };
     const sessions = this
       .sql(
         `SELECT s.*, (SELECT summary FROM events e WHERE e.session_id = s.session_id AND e.type = 'prompt' AND e.summary IS NOT NULL ORDER BY e.id LIMIT 1) AS task
@@ -526,7 +527,9 @@ export class Store {
       limits,
       sessions: sessions.map((s): TeamRow & { agents: AgentView[] } => ({ ...s, estimated: isEstimated(s.source), agents: bySession.get(s.session_id) ?? [] })),
       events,
-      brakes: this.sql(`${BRAKES} ORDER BY b.id DESC LIMIT ${MAX_BRAKES}`).all(project) as BrakeRow[],
+      brakes: this.sql(`${BRAKES} ORDER BY b.id DESC LIMIT ?`).all(project, brakeLimit) as BrakeRow[],
+      brakes_total: brakes.total,
+      brakes_unmarked: brakes.unmarked,
       has_more: after > 0 && events.length === eventLimit,
     };
   }

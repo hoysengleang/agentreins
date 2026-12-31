@@ -86,6 +86,19 @@ test("the report and the page describe a brake in the same words", () => {
   }
 });
 
+test("a stop by hand counts as unwarned if the brake only stepped in later", () => {
+  const path = join(tempDir(), "h.db"), store = new Store(path);
+  const call = (ago: number, agent_id: string, extra: Partial<AgentEvent>) => { const e = ev(ago, "tool_call", { agent_id, tool: "Bash", summary: "ls", ...extra }); e.id = store.record(e, null); return e; };
+  const stop = (ago: number, who: string) => call(ago, who, { decision: "stop", reason: STOPPED });
+  const brake = (ago: number, who: string) => store.saveBrake(call(ago, who, { decision: "advise", reason: "Same call 4 times" }), "loop");
+  stop(500, "first-stopped"); brake(400, "first-stopped"); // it came back, and only then went in circles
+  stop(300, "first-stopped");
+  brake(500, "first-warned"); stop(400, "first-warned");
+  store.close();
+  const r = read(path, "shop", 14);
+  assert.deepEqual([r.stopped, r.unwarned], [2, 1]);
+});
+
 test("brakes are listed by when they first stepped in, and show that time", () => {
   const path = join(tempDir(), "h.db"), store = new Store(path);
   const step = (ago: number, agent_id: string, times: number, known?: number) => {

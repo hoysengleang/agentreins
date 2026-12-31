@@ -209,7 +209,8 @@ export class DemoOffice {
     if (url.pathname === "/api/project") {
       const name = q.get("name"), events = this.events.filter((e) => e.project === name).slice(-Number(q.get("events") ?? 300)).reverse();
       const sessions = all.sessions.filter((s) => s.project === name).map((s) => ({ ...s, agents: s.agents.map((a) => this.withLimits(name, a)) }));
-      return structuredClone({ ...all, events, sessions, limits: this.limits[name], brakes: this.brakes.filter((b) => b.project === name), approvals: this.pending.filter((p) => p.project === name), quiet_after: DEMO_QUIET_AFTER });
+      const brakes = this.brakes.filter((b) => b.project === name);
+      return structuredClone({ ...all, events, sessions, limits: this.limits[name], brakes, brakes_total: brakes.length, brakes_unmarked: brakes.filter((b) => !b.mark).length, approvals: this.pending.filter((p) => p.project === name), quiet_after: DEMO_QUIET_AFTER });
     }
     if (url.pathname === "/api/agents" && !body) {
       return { project: [{ name: "test-runner", description: "Runs the tests and fixes failures. Use after code changes.", tools: "Read, Edit, Bash", scope: "project" }], personal: [{ name: "web-reader", description: "Reads documentation and articles, then reports back.", tools: "WebFetch, WebSearch", model: "haiku", scope: "personal" }], tools: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"], models: ["inherit", "sonnet", "opus", "haiku", "fable"], projectDir: null };

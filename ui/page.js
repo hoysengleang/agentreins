@@ -27,17 +27,18 @@ export async function loadAll() {
   if (!state.project && ps.length) state.project = ps[0].project;
   const floor = state.project;
   // Fetch unseen events in ascending batches so bursts don't skip middle events.
+  const path = `/api/project?events=1000&brakes=${state.brakes}&name=${encodeURIComponent(floor)}`;
   let d = null, after = state.history.at(-1)?.id ?? 0;
   const fresh = [];
   for (let i = 0; floor && i < 10; i++) {
-    d = await api(`/api/project?events=1000&after=${after}&name=${encodeURIComponent(floor)}`);
+    d = await api(`${path}&after=${after}`);
     if (floor !== state.project) return; // moved to another floor meanwhile
     const asc = (d.events ?? []).filter((e) => e.id > after).reverse();
     if (asc.length) { fresh.push(...asc); after = asc.at(-1).id; }
     if (!d.has_more) break;
   }
   if (d?.has_more) {
-    d = await api(`/api/project?events=1000&name=${encodeURIComponent(floor)}`);
+    d = await api(path);
     if (floor !== state.project) return;
     state.history = (d.events ?? []).reverse();
   } else appendEvents(state.history, fresh);
@@ -99,7 +100,7 @@ wide.addEventListener("change", layoutPanels);
 export function goFloor(name) {
   if (name === state.project) return;
   state.project = name;
-  state.selected = null; state.replay = null; state.detail = null; state.history = []; state.budgetFor = state.limitsFor = null;
+  state.selected = null; state.replay = null; state.detail = null; state.history = []; state.budgetFor = state.limitsFor = null; state.brakes = 200;
   office.setSelected(null);
   window.history.replaceState(null, "", location.search + "#" + encodeURIComponent(name));
   loadAll().catch(fail);

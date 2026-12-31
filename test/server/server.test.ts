@@ -379,6 +379,14 @@ test("limits and budgets are brakes too; your own Stop is not", async () => {
   assert.deepEqual((await brakesOf("br3")).map(short), [["main", "budget", "stop", "Budget of $0.500 reached ($0.750 spent)", null], ["a1", "limit", "deny", "Reached its limit of 5 tool calls, asked to report", null]], "one budget, not one per agent it stopped");
 });
 
+test("the page can ask for as many brakes as it wants to list", async () => {
+  const get = async (query: string) => (await call("GET", "/api/project?name=shop" + query)).json();
+  const all = await get("");
+  assert.ok(all.brakes_total > 1);
+  assert.deepEqual([(await get("&brakes=1")).brakes.length, (await get("&brakes=1")).brakes_total], [1, all.brakes_total]);
+  for (const odd of ["0", "-1", "x", "1.5", ""]) assert.equal((await get("&brakes=" + odd)).brakes.length, all.brakes.length, odd);
+});
+
 test("a mark must make sense and belong to a brake", async () => {
   assert.equal((await api("/api/mark", { id: 999_999, mark: "right" })).status, 404);
   for (const body of [{}, { id: "1", mark: "right" }, { id: 1, mark: "maybe" }, { id: 1 }]) assert.equal((await api("/api/mark", body)).status, 400, JSON.stringify(body));

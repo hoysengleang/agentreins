@@ -42,8 +42,8 @@ export function read(dbPath: string, project: string, days: number): Report {
       FROM sessions WHERE project = ? AND last_seen >= ?`);
     const a = one(`SELECT SUM(a.agent_id != 'main') AS subagents, SUM(a.tool_calls) AS calls, SUM(MAX(0, COALESCE(a.idle_since, a.last_seen) - a.started - a.idle_s)) AS seconds
       FROM agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.project = ? AND s.last_seen >= ?`);
-    const byHand = one(`SELECT COUNT(*) AS n, SUM(NOT EXISTS (SELECT 1 FROM brakes b WHERE b.session_id = x.session_id AND b.agent_id = x.agent_id)) AS unwarned
-      FROM (SELECT DISTINCT session_id, agent_id FROM events WHERE project = ? AND ts >= ? AND decision = 'stop' AND reason = ?) x`, STOPPED);
+    const byHand = one(`SELECT COUNT(*) AS n, SUM(NOT EXISTS (SELECT 1 FROM brakes b WHERE b.session_id = x.session_id AND b.agent_id = x.agent_id AND b.ts <= x.ts)) AS unwarned
+      FROM (SELECT session_id, agent_id, MIN(ts) AS ts FROM events WHERE project = ? AND ts >= ? AND decision = 'stop' AND reason = ? GROUP BY session_id, agent_id) x`, STOPPED);
     return {
       sessions: s.n ?? 0, usd: s.usd ?? 0, estimated: s.estimated ?? 0,
       subagents: a.subagents ?? 0, calls: a.calls ?? 0, seconds: a.seconds ?? 0,

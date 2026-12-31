@@ -100,9 +100,9 @@ export function startServer(opts: ServerOptions) {
       // Every open question on every floor, so one never waits unseen behind another project's tab.
       case "/api/approvals": return sendJson(res, 200, approvals.list());
       case "/api/project": {
-        const name = q.get("name"), limit = Math.trunc(Number(q.get("events") ?? 300)), after = Math.trunc(Number(q.get("after") ?? 0));
+        const name = q.get("name"), limit = Math.trunc(Number(q.get("events") ?? 300)), after = Math.trunc(Number(q.get("after") ?? 0)), brakes = Number(q.get("brakes"));
         if (!name) return sendText(res, 400, "missing name");
-        const detail = store.project(name, limit >= 1 && limit <= 2000 ? limit : 300, after > 0 ? after : 0);
+        const detail = store.project(name, limit >= 1 && limit <= 2000 ? limit : 300, after > 0 ? after : 0, undefined, Number.isSafeInteger(brakes) && brakes > 0 ? brakes : undefined);
         return sendJson(res, 200, { now: Date.now() / 1000, approvals: approvals.list(name), quiet_after: QUIET_AFTER, ...detail });
       }
       case "/api/agents": {

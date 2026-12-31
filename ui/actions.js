@@ -11,7 +11,7 @@ import { settling, renderAsks } from "./panels/requests.js";
 import { renderCard } from "./panels/agent.js";
 import { loadStaff, renderStaff } from "./panels/staff.js";
 import { windowNow, renderTimeline, renderLog } from "./panels/dock.js";
-import { renderAll, goFloor, select, goLive, toast, act } from "./page.js";
+import { renderAll, loadAll, goFloor, select, goLive, toast, act, fail } from "./page.js";
 
 function setTab(attr, group, name) {
   for (const b of document.querySelectorAll(`[role=tab][data-${attr}]`)) b.setAttribute("aria-selected", String(b.dataset[attr] === name));
@@ -43,6 +43,7 @@ const ACTIONS = {
   limitsCancel: () => { state.limitsFor = null; renderTeams(); renderCard(); },
   budgetClear: (el) => { state.budgetFor = null; act(el, "/api/budget", { session_id: el.dataset.session, usd: null }); },
   mark: (el) => act(el, "/api/mark", { id: Number(el.dataset.id), mark: el.getAttribute("aria-pressed") === "true" ? null : el.dataset.mark }),
+  olderBrakes: () => { state.brakes += 200; loadAll().catch(fail); },
   tab: (el) => { setTab("tab", ["teams", "staff"], el.dataset.tab); },
   view: (el) => { state.view = el.dataset.view; setTab("view", ["timeline", "log", "brakes"], state.view); $("dock").classList.remove("folded"); fold(false); $("logFind").hidden = state.view !== "log"; $("keys").hidden = $("range").hidden = state.view !== "timeline"; renderAll(); },
   fold: () => fold(!$("dock").classList.contains("folded")),
