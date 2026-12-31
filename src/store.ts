@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentEvent, CostRecord } from "./events/normalize.js";
+import type { AgentEvent, BrakeKind, CostRecord } from "./events/normalize.js";
 import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./hooks/guard.js";
 
 export type AgentStatus = "running" | "waiting" | "idle" | "done" | "stopped";
@@ -76,6 +76,27 @@ export type ProjectRow = {
   last_seen: number;
 };
 
+/** Was it right to step in? Only the user can say. */
+export type Mark = "right" | "wrong";
+
+/**
+ * One time a brake stepped in, from its first word to the agent (`ts`) until it let go. `step` is how far it got, and
+ * `tool`, `summary` and `reason` come from the latest event it's about.
+ */
+export type BrakeRow = {
+  id: number;
+  ts: number;
+  session_id: string;
+  agent_id: string;
+  agent_type: string | null;
+  kind: BrakeKind;
+  step: "advise" | "ask" | "deny" | "stop";
+  mark: Mark | null;
+  tool: string | null;
+  summary: string | null;
+  reason: string | null;
+};
+
 const TABLES: Record<string, Record<string, string>> = {
   events: {
     id: "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -130,6 +151,17 @@ const TABLES: Record<string, Record<string, string>> = {
     idle_since: "REAL",
     idle_s: "REAL NOT NULL DEFAULT 0",
   },
+  brakes: {
+    id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+    ts: "REAL NOT NULL",
+    project: "TEXT NOT NULL",
+    session_id: "TEXT NOT NULL",
+    agent_id: "TEXT NOT NULL",
+    kind: "TEXT NOT NULL",
+    step: "TEXT NOT NULL",
+    event_id: "INTEGER NOT NULL",
+    mark: "TEXT",
+  },
   limits: {
     project: "TEXT PRIMARY KEY",
     usd: "REAL",
@@ -147,6 +179,14 @@ CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, last_seen);
 /** Days of event history to keep. Sessions and agent totals are kept. */
 const RETENTION_DAYS = 30;
 
+/** Brakes with what they were about. Also what `agentreins report` reads. */
+export const BRAKES = `
+SELECT b.id, b.ts, b.session_id, b.agent_id, a.agent_type, b.kind, b.step, b.mark, e.tool, e.summary, e.reason
+FROM brakes b JOIN events e ON e.id = b.event_id LEFT JOIN agents a ON a.session_id = b.session_id AND a.agent_id = b.agent_id
+WHERE b.project = ?`;
+/** How many brakes the page gets, unless it asks for older ones too. */
+const BRAKES_SHOWN = 200;
+
 export class Store {
   private db: DatabaseSync;
   private statements = new Map<string, StatementSync>();
@@ -162,7 +202,7 @@ export class Store {
     // last few events, but never damages the file.
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     this.migrate();
-    this.sql(`DELETE FROM events WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
+    for (const table of ["events", "brakes"]) this.sql(`DELETE FROM ${table} WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
   }
 
   /** A prepared statement, kept for next time. */
@@ -275,6 +315,32 @@ export class Store {
         ev.hook ?? null, ev.tool ?? null, ev.summary ?? null, ev.decision ?? null, ev.reason ?? null,
       );
     return Number(r.lastInsertRowid);
+  }
+
+  /**
+   * A brake stepped in with saved event `ev`, or went a step further if it's `known`. One row per brake, however many
+   * steps it takes, so the user has to say only once whether it was right. Returns its id.
+   */
+  saveBrake(ev: AgentEvent, kind: BrakeKind, known?: number): number {
+    const step = ev.decision ?? "ask", event = ev.id!;
+    if (known != null) {
+      this.sql(`UPDATE brakes SET step = ?, event_id = ? WHERE id = ?`).run(step, event, known);
+      return known;
+    }
+    const r = this.sql(`INSERT INTO brakes (ts, project, session_id, agent_id, kind, step, event_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(ev.ts, ev.project, ev.session_id, ev.agent_id, kind, step, event);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** The latest brake of this kind for an agent. */
+  lastBrake(session_id: string, agent_id: string, kind: BrakeKind): number | undefined {
+    const r = this.sql(`SELECT id FROM brakes WHERE session_id = ? AND agent_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`).get(session_id, agent_id, kind) as { id: number } | undefined;
+    return r?.id;
+  }
+
+  /** The user says whether a brake was right. Null takes the mark back. Returns false if there's no such brake. */
+  markBrake(id: number, mark: Mark | null): boolean {
+    return Number(this.sql(`UPDATE brakes SET mark = ? WHERE id = ?`).run(mark, id).changes) > 0;
   }
 
   /** Add one model request's tokens and cost. Ignored for sessions agentreins hasn't seen through hooks. */
@@ -436,8 +502,9 @@ export class Store {
   }
 
   /** One project for the page. `after` leaves out events the page already has. */
-  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000) {
+  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000, brakeLimit = BRAKES_SHOWN) {
     const limits = this.projectLimits(project);
+    const brakes = this.sql(`SELECT COUNT(*) AS total, COALESCE(SUM(mark IS NULL), 0) AS unmarked FROM brakes WHERE project = ?`).get(project) as { total: number; unmarked: number };
     const sessions = this
       .sql(
         `SELECT s.*, (SELECT summary FROM events e WHERE e.session_id = s.session_id AND e.type = 'prompt' AND e.summary IS NOT NULL ORDER BY e.id LIMIT 1) AS task
@@ -460,6 +527,9 @@ export class Store {
       limits,
       sessions: sessions.map((s): TeamRow & { agents: AgentView[] } => ({ ...s, estimated: isEstimated(s.source), agents: bySession.get(s.session_id) ?? [] })),
       events,
+      brakes: this.sql(`${BRAKES} ORDER BY b.id DESC LIMIT ?`).all(project, brakeLimit) as BrakeRow[],
+      brakes_total: brakes.total,
+      brakes_unmarked: brakes.unmarked,
       has_more: after > 0 && events.length === eventLimit,
     };
   }

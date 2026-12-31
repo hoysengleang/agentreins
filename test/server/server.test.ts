@@ -320,6 +320,78 @@ test("with the page open, a loop raises a hand and waits for the user", async ()
   } finally { close(); }
 });
 
+const brakesOf = async (session_id: string) => (await call("GET", "/api/project?name=shop")).json().brakes.filter((b: any) => b.session_id === session_id);
+const short = (b: any) => [b.agent_id, b.kind, b.step, b.reason, b.mark];
+
+test("a loop is one brake however many steps it takes, and the user can mark it right or wrong", async () => {
+  await hook("br1", "UserPromptSubmit", { prompt: "fix the test" });
+  await hook("br1", "SubagentStart", { agent_id: "a1", agent_type: "Explore" });
+  const again = () => call1("br1", "a1", "npm test");
+  for (let i = 0; i < 3; i++) await again();
+  assert.deepEqual(await brakesOf("br1"), [], "nobody has stepped in yet");
+  await again();
+  const [first] = await brakesOf("br1");
+  assert.deepEqual([short(first), first.tool, first.summary, first.agent_type], [["a1", "loop", "advise", "Same call 4 times", null], "Bash", "npm test", "Explore"]);
+  assert.equal((await api("/api/mark", { id: first.id, mark: "right" })).status, 200);
+  for (let i = 0; i < 7; i++) await again();
+  assert.deepEqual((await brakesOf("br1")).map((b: any) => [b.id, ...short(b)]), [[first.id, "a1", "loop", "stop", "Same call 11 times", "right"]], "the mark stays while it goes further");
+
+  await hook("br1", "SubagentStart", { agent_id: "a1", agent_type: "Explore", again: true }); // back for more: that's another one
+  for (let i = 0; i < 4; i++) await again();
+  const both = await brakesOf("br1");
+  assert.deepEqual(both.map(short), [["a1", "loop", "advise", "Same call 4 times", null], ["a1", "loop", "stop", "Same call 11 times", "right"]], "newest first");
+  await api("/api/mark", { id: first.id, mark: "wrong" });
+  await api("/api/mark", { id: both[0].id, mark: "right" });
+  await api("/api/mark", { id: both[0].id, mark: null });
+  assert.deepEqual((await brakesOf("br1")).map((b: any) => b.mark), [null, "wrong"], "a mark can be changed and taken back");
+});
+
+test("a question about a loop is a brake too, and carrying on ends it", async () => {
+  const close = await openPage();
+  try {
+    await hook("br2", "UserPromptSubmit", { prompt: "fix the test" });
+    const again = () => call1("br2", "a1", "npm test");
+    for (let i = 0; i < 7; i++) await again();
+    const held = again(), q = await waitForApproval("br2");
+    assert.deepEqual((await brakesOf("br2")).map(short), [["a1", "loop", "ask", "Same call 8 times", null]]);
+    await api("/api/decide", { id: q.id, choice: "allow" });
+    await held;
+    for (let i = 0; i < 4; i++) await again();
+    assert.deepEqual((await brakesOf("br2")).map((b: any) => b.step), ["advise", "ask"]);
+  } finally { close(); }
+});
+
+test("limits and budgets are brakes too; your own Stop is not", async () => {
+  await hook("br3", "UserPromptSubmit", { prompt: "look around" });
+  await call1("br3", "a1", "ls 0");
+  await api("/api/limits", { session_id: "br3", agent_id: "a1", calls: 5 });
+  for (let i = 1; i < 8; i++) await call1("br3", "a1", `ls ${i}`);
+  assert.deepEqual((await brakesOf("br3")).map(short), [["a1", "limit", "deny", "Reached its limit of 5 tool calls, asked to report", null]], "told to wrap up, then to report: one brake");
+
+  await call1("br3", "a2", "ls");
+  await api("/api/stop", { session_id: "br3", agent_id: "a2" });
+  assert.equal((await call1("br3", "a2", "ls -a")).json().continue, false);
+  assert.equal((await brakesOf("br3")).length, 1, "the user did that");
+
+  await api("/api/budget", { session_id: "br3", usd: 0.5 });
+  await call("POST", "/v1/logs", { body: otlpCost("br3", 0.75) });
+  for (const who of ["a3", "a4"]) await call1("br3", who, "ls");
+  assert.deepEqual((await brakesOf("br3")).map(short), [["main", "budget", "stop", "Budget of $0.500 reached ($0.750 spent)", null], ["a1", "limit", "deny", "Reached its limit of 5 tool calls, asked to report", null]], "one budget, not one per agent it stopped");
+});
+
+test("the page can ask for as many brakes as it wants to list", async () => {
+  const get = async (query: string) => (await call("GET", "/api/project?name=shop" + query)).json();
+  const all = await get("");
+  assert.ok(all.brakes_total > 1);
+  assert.deepEqual([(await get("&brakes=1")).brakes.length, (await get("&brakes=1")).brakes_total], [1, all.brakes_total]);
+  for (const odd of ["0", "-1", "x", "1.5", ""]) assert.equal((await get("&brakes=" + odd)).brakes.length, all.brakes.length, odd);
+});
+
+test("a mark must make sense and belong to a brake", async () => {
+  assert.equal((await api("/api/mark", { id: 999_999, mark: "right" })).status, 404);
+  for (const body of [{}, { id: "1", mark: "right" }, { id: 1, mark: "maybe" }, { id: 1 }]) assert.equal((await api("/api/mark", body)).status, 400, JSON.stringify(body));
+});
+
 test("a lead that tests after each sub-agent's edit isn't going in circles, but one that just repeats is", async () => {
   await hook("o5", "UserPromptSubmit", { prompt: "build it" });
   const lead = () => hook("o5", "PreToolUse", { tool_name: "Bash", tool_input: { command: "cargo test" } });

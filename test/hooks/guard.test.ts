@@ -143,6 +143,39 @@ test("a lead may test after every sub-agent's edit; a stuck sub-agent is still c
   assert.equal(lead(), 3, "reading changes nothing");
 });
 
+test("cargo commands that change files count as edits, but only checking doesn't", () => {
+  const between = (command: string) => { // how often `cargo test` has been made once `command` has run in between
+    const w = new LoopWatch(8), run = (c: string) => w.count("a", "Bash", { command: c });
+    run("cargo test");
+    run("cargo test");
+    run(command);
+    return run("cargo test");
+  };
+  for (const c of ["cargo add serde --features derive", "cargo remove serde", "cargo rm serde", "cargo update -p tokio", "cargo fmt", "cargo fmt --all", "cargo +nightly fmt", "cargo -q fmt", "cargo fix --allow-dirty", "cargo clippy --fix --allow-dirty", "cd app && cargo fmt && git diff --stat", "rustfmt src/main.rs"]) {
+    assert.equal(between(c), 1, c);
+  }
+  for (const c of ["cargo fmt --check", "cargo fmt --all -- --check", "rustfmt --check src/main.rs", "cargo clippy", "cargo clippy -- -D warnings", "cargo build", "cargo add serde --dry-run", "cargo tree", "echo 'cargo fmt'"]) {
+    assert.equal(between(c), 3, c);
+  }
+});
+
+test("adding one crate after another is progress; formatting and testing for ever isn't", () => {
+  const w = new LoopWatch(8), run = (command: string) => w.count("a", "Bash", { command });
+  for (const crate of ["serde", "tokio", "anyhow", "clap", "tracing"]) {
+    run(`cargo add ${crate}`);
+    assert.equal(run("cargo test"), 1, crate);
+  }
+  let times = 0;
+  for (let i = 0; i < 8; i++) { run("cargo fmt"); times = run("cargo test"); }
+  assert.equal(times, 8, "the same cargo fmt again and again isn't a new edit");
+});
+
+test("a huge command full of cargo is still compared quickly", () => {
+  const started = performance.now(), w = new LoopWatch(8);
+  for (const c of ["cargo fmt ".repeat(40_000) + "--check", "cargo -".repeat(60_000), "cargo clippy ".repeat(40_000)]) w.count("a", "Bash", { command: c });
+  assert.ok(performance.now() - started < 1000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
 test("the same failing edit over and over is still a loop", () => {
   const w = new LoopWatch(8);
   let n = 0;
@@ -163,6 +196,29 @@ test("a repeated call gets advice, then a question, then a no, then a stop", () 
   assert.deepEqual(steps, [null, null, null, "advise", null, null, null, "ask", "deny", "deny", "stop", "stop"]);
   assert.equal(loopStep(50, 0), null);
   assert.deepEqual([1, 2, 3].map((n) => loopStep(n, 2)), [null, "ask", "deny"], "nobody is warned about their first call");
+});
+
+test("every step over the same circle is one brake, until the agent makes progress", () => {
+  const w = new LoopWatch(4), run = (command: string) => w.count("s:a", "Bash", { command });
+  assert.equal(w.brake("s:a"), undefined);
+  run("a"); run("a");
+  assert.equal(w.brake("s:a"), undefined, "nobody has stepped in yet");
+  w.setBrake("s:a", 7);
+  run("a");
+  assert.equal(w.brake("s:a"), 7);
+  run("b");
+  assert.equal(w.brake("s:a"), 7, "two calls that take turns are one circle");
+  w.setBrake("s:a", 7);
+  run("sed -i s/x/y/ f");
+  run("a"); run("a");
+  assert.equal(w.brake("s:a"), undefined, "an edit is progress: the next time is another brake");
+  w.setBrake("s:a", 8);
+  for (let i = 0; i < 12; i++) run("other " + i);
+  assert.equal(w.brake("s:a"), undefined, "it has long moved on");
+  run("a"); w.setBrake("s:a", 9);
+  w.forget("s:a");
+  run("a"); run("a");
+  assert.equal(w.brake("s:a"), undefined, "you told it to carry on");
 });
 
 test("the count starts afresh when told to", () => {

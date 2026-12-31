@@ -17,6 +17,7 @@ export const state = {
   speed: 8,
   range: 900,
   view: "timeline",
+  brakes: 200, // how many brakes to list; "Show older" asks for more
   budgetFor: null, // the team whose budget is being edited
   limitsFor: null, // whose limits are being edited: "project", or an agent's key
   staff: null, // custom sub-agents, for the Staff tab

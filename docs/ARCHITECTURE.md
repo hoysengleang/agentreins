@@ -20,6 +20,8 @@ Codex ─────── session logs ─▶ codex-usage.ts ─────�
 5. `replies.ts` says the verdict in the words Claude Code or Codex understands. No verdict means an empty reply, and the tool runs.
 6. `store.ts` saves the event. `pages.ts` tells the open pages, and they fetch what's new.
 
+When a brake steps in, `hooks.ts` also saves it in the `brakes` table: one row from the first advice until the agent makes progress, however many steps that takes. The user's Right or Wrong (`POST /api/mark`) goes on that row.
+
 A lead can't see what happened inside a sub-agent. So when one is stopped, or the user answers it, `hooks.ts` keeps a line about that and adds it when the sub-agent reports back.
 
 Text for agents states facts and gives no orders: Claude treats hook text that sounds like a system command as an attack.
@@ -30,7 +32,7 @@ If anything fails on the way, the reply is empty and the agent carries on.
 
 ```
 src/
-  cli.ts, store.ts, term.ts
+  cli.ts, report.ts, store.ts, term.ts
   events/      what agents send, turned into one kind of event
   hooks/       what happens then: limits, loops, questions, replies
   server/      the local web server
@@ -56,7 +58,8 @@ plugin/        the Claude Code plugin
 | `src/events/secrets.ts` | Hides passwords and keys before a line is saved |
 | `src/events/codex-usage.ts` | Tokens from Codex's session logs, and the price list for its estimated dollars |
 | `src/hooks/approvals.ts` | Questions waiting for the user (in memory only) |
-| `src/store.ts` | SQLite: events, sessions, agents, limits |
+| `src/store.ts` | SQLite: events, sessions, agents, limits, brakes |
+| `src/report.ts` | `report`: one project's last days in the terminal. Only reads |
 | `src/server/pages.ts`, `src/server/http.ts` | Live stream to open pages; small HTTP helpers |
 | `src/setup/init.ts`, `src/setup/cost.ts` | Edits to the user's settings, and undoing them |
 | `src/setup/doctor.ts` | `doctor`: checks every step from hook to office. Never runs a command it finds in a settings file |
@@ -70,7 +73,7 @@ plugin/        the Claude Code plugin
 | `ui/api.js`, `ui/stage.js` | Calls to the server or the demo; the one office and one timeline on the page |
 | `ui/panels/teams.js`, `ui/panels/limits.js`, `ui/panels/staff.js` | Left side |
 | `ui/panels/requests.js`, `ui/panels/agent.js` | Right side: questions, and the selected agent |
-| `ui/panels/bar.js`, `ui/panels/dock.js`, `ui/panels/welcome.js` | Top bar; timeline and log; an empty office |
+| `ui/panels/bar.js`, `ui/panels/dock.js`, `ui/panels/welcome.js` | Top bar; timeline, log and brakes; an empty office |
 | `ui/panels/parts.js`, `ui/lib/dom.js` | Pieces that panels share; the small renderer behind them |
 | `ui/office/office.js` | Who sits and walks where |
 | `ui/office/people.js`, `ui/office/furniture.js`, `ui/office/room.js` | How each of them is drawn |
@@ -100,6 +103,7 @@ plugin/        the Claude Code plugin
 - In `ui/`, imports go one way: `app.js` → `actions.js` → `page.js` → `panels/` → `state.js` and `lib/`. A panel never imports `page.js`.
 - `Store.record()` and `ui/timeline/replay.js` follow the same rules. A test compares them after every event.
 - "No news" is worked out when someone looks, never stored: `view()` in `src/store.ts` and `statusAt()` in `replay.js`, with the same `QUIET_AFTER`. A test compares them.
+- `report` and the Brakes tab describe a brake in the same words: `src/report.ts` and `brakeText()` in `ui/lib/labels.js`. A test compares them.
 - `plugin/hooks/hooks.json` and `init` send the same hooks. A test compares them.
 - `package.json` and `plugin/.claude-plugin/plugin.json` have the same version. A test checks it.
 - Both plugin and `init` in one project is fine: the same event sent twice counts once.

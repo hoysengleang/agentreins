@@ -60,6 +60,21 @@ npx agentreins-office doctor
 | **Stop** | One agent or a whole team, at its next step. | A button |
 | **Approve or deny** | The full command, plus a warning when it deletes files, installs packages, force-pushes and so on. | A button |
 
+**Was it right?** Under **Brakes** in the office, mark each one Right or Wrong. Then see how a project went:
+
+```bash
+npx agentreins-office report
+```
+
+```
+  agentreins report  shop, last 14 days
+
+  Work         9 sessions, 31 sub-agents, 1,204 tool calls, 6h 12m of work
+  Cost         $14.20
+  Loop brake   5: 4 right, 1 wrong
+  By hand      You stopped 2 agents, 1 of them before any brake stepped in
+```
+
 **Does it work?** Real Claude Code teams, one sub-agent told to run a script until it says `READY`, which it never does:
 
 | Stuck sub-agent, 3 runs each | Tool calls | Cost |
@@ -99,6 +114,7 @@ npx agentreins-office init [dir]       Connect a project
 npx agentreins-office remove [dir]     Disconnect it
 npx agentreins-office cost on|off      Token and cost tracking (~/.claude/settings.json)
 npx agentreins-office doctor [dir]     Check that its agents reach the office
+npx agentreins-office report [dir]     Its last days in short: work, cost, brakes right or wrong
 
 --budget <usd>         Budget for each team
 --agent-budget <usd>   Limit for each sub-agent: dollars,
@@ -110,7 +126,8 @@ npx agentreins-office doctor [dir]     Check that its agents reach the office
 --db <path>            History (default ~/.agentreins/agentreins.db, or AGENTREINS_DB)
 --codex                init/remove: Codex (.codex/hooks.json)
 --shared               init/remove: .claude/settings.json (committed, affects teammates)
---project <name>       init: name shown in the office
+--project <name>       init: name shown in the office. report: which project
+--days <n>             report: how far back, up to 30 days (default 14)
 ```
 
 Installed it with `npm install -g agentreins-office`? Then the command is just `agentreins`. Another port? Use the same `--port` for `init` and `cost on`. The plugin always uses 7788. After an upgrade, run `init` again.
@@ -134,6 +151,7 @@ Tested live with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also 
 | --- | --- |
 | Time, project, session and agent ids, event type, tool name | File contents |
 | One line per event: command, path, search or URL, or the first 200 characters of a prompt | Tool output |
+| When a brake stepped in, and your Right or Wrong | |
 | Model, tokens and cost per agent | Account details from telemetry (dropped on arrival) |
 
 Passwords and keys in those lines are saved as `***`: in `postgres://user:***@host`, `PASSWORD=***`, `--password ***`, `mysql -p***`, `Bearer ***` and keys that start like `ghp_` or `sk-`. These are common shapes, not every secret. A request card shows the full command, so you know what you approve; it's never saved.

@@ -252,3 +252,19 @@ test("events older than 30 days are deleted at startup; sessions are kept", () =
   assert.ok(second.session("s1"));
   second.close();
 });
+
+test("the page gets the newest brakes, can ask for older ones, and always knows how many there are", () => {
+  const s = new Store(":memory:"), ids: number[] = [];
+  assert.deepEqual([s.project("shop").brakes_total, s.project("shop").brakes_unmarked], [0, 0]);
+  for (let i = 0; i < 205; i++) {
+    const e = ev("tool_call", { tool: "Bash", summary: `call ${i}`, decision: "advise", reason: "Same call 4 times" });
+    e.id = s.record(e, null);
+    ids.push(s.saveBrake(e, "loop"));
+  }
+  const d = s.project("shop");
+  assert.deepEqual([d.brakes.length, d.brakes[0].summary, d.brakes_total, d.brakes_unmarked], [200, "call 204", 205, 205]);
+  const all = s.project("shop", 300, 0, undefined, 400).brakes;
+  assert.deepEqual([all.length, all.at(-1)!.summary], [205, "call 0"]);
+  s.markBrake(ids[0], "right");
+  assert.deepEqual([s.project("shop").brakes_total, s.project("shop").brakes_unmarked], [205, 204], "an old one that isn't sent counts too");
+});

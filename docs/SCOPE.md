@@ -17,6 +17,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 | Hook events | `src/events/normalize.ts` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `SubagentStart`, `SubagentStop`, `Stop`, `SessionEnd`. Codex: the same without `PostToolUseFailure`. |
 | Fail open | hooks | If agentreins is down, the agent carries on and nothing is shown. 10 s hook timeout, 120 s where the user may be asked (`PreToolUse`, `PermissionRequest`), 3 s for `SessionEnd`. |
 | `doctor` | `src/setup/doctor.ts` | Checks `curl`, hooks, ports, the office and its version, a test event that isn't saved, and costs. Ends with exit code 1 if something needs repair. |
+| `report` | `src/report.ts` | One project's last days (default 14, up to 30): sessions, sub-agents, tool calls, working time, cost, brakes right, wrong or not marked, agents stopped by hand. Reads the history only. |
 | `cost on` / `cost off` | `src/setup/cost.ts` | Six OTel keys in `~/.claude/settings.json`. Refuses if the user already has their own telemetry. `cost off` removes only what it added. |
 
 ### Server and storage
@@ -34,7 +35,8 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 | Feature | Notes |
 | --- | --- |
 | Limits per sub-agent | Dollars, minutes (time idle doesn't count) and tool calls. Default per office (`--agent-*`), per project and per agent in the page. 80%: told to wrap up. 100%: asked for its report, twice. Then stopped. Never the lead. |
-| Loop brake | The same call with no file edited in between (a `sleep`, `echo`, `2>&1` or a `cd` to the same folder around it is ignored; `head`, `tail` and other folders are not; a sub-agent's edit counts for its lead too): advice at half of `--loop` (default 8), a question in the office at the limit, refused if nobody answers, stopped after 3 more. |
+| Loop brake | The same call with no file edited in between (a `sleep`, `echo`, `2>&1` or a `cd` to the same folder around it is ignored; `head`, `tail` and other folders are not; a sub-agent's edit counts for its lead too; so do commands that write, like `sed -i`, `git commit` or `cargo fmt`): advice at half of `--loop` (default 8), a question in the office at the limit, refused if nobody answers, stopped after 3 more. |
+| Right or wrong | The user's verdict on each brake (limit, budget, loop). One brake, one verdict, however many steps it took. Never on their own Stop. |
 | Talking to agents | A new Claude Code team and each new sub-agent are told what agentreins is. The user's words are marked "Message from the user, typed in agentreins:". The lead hears why a sub-agent was stopped and what the user told it. |
 | Stop one agent or a whole team | Next hook answered with `continue: false` (and a deny on a pending tool call). Codex can't end a turn from a tool hook, so every further call is refused. Next user prompt clears a manual stop. |
 | Budgets | `--budget <usd>` default per team, editable in the page. Hitting it stops the team until the budget is raised. |
@@ -51,6 +53,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 - Agent card: current action, tool calls, tokens, cost, model, limits, recent steps, Stop. A ring on the floor and the cord to the lead show how close an agent is to its limit.
 - Timeline with a lane per agent, and replay of the latest 1,000 or so events (`ui/timeline/`).
 - Log with a filter.
+- Brakes: every time one stepped in, with Right and Wrong. The tab counts the ones not marked yet.
 - Alerts in the tab title, tab icon and project tab; desktop alerts are opt-in.
 - Wardrobe per role and theme (saved in the browser's `localStorage`).
 - Demo office at `/?demo` with made-up agents; it never talks to the server's API (`ui/demo.js`).
@@ -58,7 +61,7 @@ Everything below is in the code today and builds (`npm run typecheck`, `npm run 
 
 ### CLI
 
-`start`, `init [dir]`, `remove [dir]`, `cost on|off`, `doctor [dir]`, with `--port`, `--db`, `--budget`, `--agent-budget`, `--agent-minutes`, `--agent-calls`, `--loop`, `--approve-wait`, `--codex`, `--shared`, `--project`, `-v`, `-h`.
+`start`, `init [dir]`, `remove [dir]`, `cost on|off`, `doctor [dir]`, `report [dir]`, with `--port`, `--db`, `--budget`, `--agent-budget`, `--agent-minutes`, `--agent-calls`, `--loop`, `--approve-wait`, `--codex`, `--shared`, `--project`, `--days`, `-v`, `-h`.
 
 ## Out of scope for v0.1
 
@@ -94,7 +97,9 @@ Each step needs the owner's explicit OK, in this order:
 
 Before step 4, re-run a manual end-to-end check (start, `init` in a test project, a sub-agent task, a limit, Stop, an approval, `cost on`). `npm publish` runs typecheck, tests and build itself (`prepublishOnly`).
 
-End-to-end check 2026-12-31 of 0.1.7 on Linux, installed from its package: `doctor` with nothing set up, with everything set up and against a 0.1.6 office. Claude Code 2.1.358, Haiku, `claude -p`: a lead that tests after each sub-agent's edit, and a stuck sub-agent ([PROOF.md](PROOF.md)). Not tried live: this version with Codex, in an interactive session, on macOS or Windows.
+Check 2026-12-31 of the 0.1.8 build on Linux, before release, `--loop 4`. Claude Code 2.1.358, Haiku, `claude -p`: `cargo add` then `cargo test` three times without advice, and a stuck sub-agent. Codex 0.147.0 with a live model: loop advice, a question answered in the office. Each was one brake, marked in the page and shown by `report`. Not tried live: limits and budgets as brakes, an interactive session, macOS or Windows.
+
+End-to-end check 2026-12-31 of 0.1.7 on Linux, installed from its package: `doctor` with nothing set up, with everything set up and against a 0.1.6 office. Claude Code 2.1.358, Haiku, `claude -p`: a lead that tests after each sub-agent's edit, and a stuck sub-agent ([PROOF.md](PROOF.md)). Codex 0.147.0 with a live model: watch and loop brake advice. Not tried live: this version in an interactive session, on macOS or Windows.
 
 End-to-end check 2026-12-28 of 0.1.5 on Linux, installed from its package. Claude Code 2.1.355, Haiku, `claude -p`: sub-agents, cost per desk, edit approval, Stop on a request, tool call limit, loop brake. Codex 0.147.0 with a live model: watch, one sub-agent, approve, Stop, loop brake warning. Not tried live: deny and sub-agent limits in Codex, any agent on macOS or Windows.
 
