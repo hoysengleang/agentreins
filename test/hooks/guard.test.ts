@@ -125,6 +125,24 @@ test("the advice counts in plain English", () => {
   assert.deepEqual([2, 3, 4, 11, 12, 21].map((n) => /the (\S+) time/.exec(loopText(n))![1]), ["2nd", "3rd", "4th", "11th", "12th", "21st"]);
 });
 
+test("a lead may test after every sub-agent's edit; a stuck sub-agent is still caught while the others edit", () => {
+  const w = new LoopWatch(8), lead = () => w.count("s:main", "Bash", { command: "cargo test" });
+  const edit = (who: string, text: string) => w.count(who, "Edit", { file_path: "a.rs", new_string: text }, undefined, "s:main");
+  for (let i = 0; i < 20; i++) {
+    edit("s:coder", String(i));
+    assert.equal(lead(), 1);
+    assert.equal(w.count("s:stuck", "Bash", { command: "./check.sh" }, undefined, "s:main"), i + 1, "a teammate's edit is not its own progress");
+  }
+  assert.equal(w.count("s:coder", "Bash", { command: "sed -i s/a/b/ a.rs" }, undefined, "s:main"), 1);
+  assert.equal(lead(), 1, "a command that writes counts too");
+  assert.equal(edit("s:coder", "x"), 1);
+  assert.equal(lead(), 1);
+  assert.equal(edit("s:coder", "x"), 2);
+  assert.equal(lead(), 2, "the same failing edit again is not progress for anyone");
+  assert.equal(w.count("s:coder", "Read", { file_path: "a.rs" }, undefined, "s:main"), 1);
+  assert.equal(lead(), 3, "reading changes nothing");
+});
+
 test("the same failing edit over and over is still a loop", () => {
   const w = new LoopWatch(8);
   let n = 0;

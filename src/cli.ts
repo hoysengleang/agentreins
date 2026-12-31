@@ -2,11 +2,11 @@
 import { parseArgs } from "node:util";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import { init, remove } from "./setup/init.js";
 import { costOff, costOn } from "./setup/cost.js";
+import { doctor } from "./setup/doctor.js";
 import { DEFAULT_LOOP } from "./hooks/guard.js";
-import { DEFAULT_PORT, RUN } from "./term.js";
+import { DEFAULT_PORT, RUN, version } from "./term.js";
 
 // node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -22,6 +22,7 @@ Usage:
   ${RUN} init [dir]       Connect a project (hooks in .claude/settings.local.json)
   ${RUN} remove [dir]     Disconnect it again
   ${RUN} cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
+  ${RUN} doctor [dir]     Check that a project's agents really reach the office
 
 Brakes (start). You can change the first four per project, team or agent in the office:
   --budget <usd>         Stop a team when it has spent this much
@@ -84,14 +85,14 @@ function number(name: "budget" | "agent-budget" | "agent-minutes" | "agent-calls
   if (!text.trim() || !Number.isFinite(n) || !ok(n)) throw new Error(`--${name} must be ${words}`);
   return n;
 }
-const port = Number(values.port ?? process.env.AGENTREINS_PORT ?? DEFAULT_PORT);
+const givenPort = values.port ?? process.env.AGENTREINS_PORT;
+const port = Number(givenPort ?? DEFAULT_PORT);
 
 try {
   if (values.help) {
     console.log(HELP);
   } else if (values.version) {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    console.log(pkg.version);
+    console.log(version());
   } else if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`invalid port: ${values.port}`);
   } else if (command === "start") {
@@ -112,6 +113,8 @@ try {
     init({ dir: arg ?? ".", port, shared: values.shared, codex: values.codex, project: values.project });
   } else if (command === "remove") {
     remove({ dir: arg ?? ".", shared: values.shared, codex: values.codex });
+  } else if (command === "doctor") {
+    if (!(await doctor({ dir: arg ?? ".", port: givenPort == null ? undefined : port }))) process.exitCode = 1;
   } else if (command === "cost" && arg === "on") {
     costOn(port);
   } else if (command === "cost" && arg === "off") {

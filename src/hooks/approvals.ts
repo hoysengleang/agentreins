@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { AgentEvent } from "../events/normalize.js";
+import { hideSecrets } from "../events/secrets.js";
 import type { Pages } from "../server/pages.js";
 import type { Store } from "../store.js";
 
@@ -90,9 +91,10 @@ export class Approvals {
     const yes = choice === "allow" || choice === "always";
     const ev: AgentEvent = {
       v: 0, ts: Date.now() / 1000, source: "agentreins", project: q.project, session_id: q.session_id, agent_id: q.agent_id,
-      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: q.detail.slice(0, 200), decision: choice === "stop" ? "stop" : yes ? "allow" : "deny",
+      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: hideSecrets(q.detail).slice(0, 200), decision: choice === "stop" ? "stop" : yes ? "allow" : "deny",
       reason: choice === "always" ? `Always allow ${q.always?.label ?? ""}`.trim() : choice === "stop" ? STOPPED : choice === "none" ? "Nobody answered, so it was told to try something else" : message,
     };
+    if (ev.reason) ev.reason = hideSecrets(ev.reason);
     ev.id = this.store.record(ev, null);
     this.pages.send({ kind: "event", event: ev });
   }

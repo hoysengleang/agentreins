@@ -23,6 +23,21 @@ test("risky commands get a plain warning", () => {
     ["npm install stripe && rm -rf node_modules/.cache", ["Deletes files", "Installs packages"]],
     ["npm publish", ["Publishes a release"]],
     ["psql -c 'DROP TABLE users'", ["Deletes database records"]],
+    ["docker compose down -v", ["Deletes Docker volumes"]],
+    ["docker-compose -f dev.yml down --volumes --remove-orphans", ["Deletes Docker volumes"]],
+    ["docker volume rm pgdata", ["Deletes Docker volumes"]],
+    ["docker volume prune -f", ["Deletes Docker volumes"]],
+    ["docker system prune -a --volumes", ["Deletes Docker volumes"]],
+    ["rm -rf data && docker volume rm pgdata", ["Deletes files", "Deletes Docker volumes"]],
+    ["dropdb shop", ["Deletes database records"]],
+    ["mysqladmin -u root drop shop", ["Deletes database records"]],
+    ["redis-cli -h db FLUSHALL", ["Deletes database records"]],
+    ["mongosh --eval 'db.dropDatabase()'", ["Deletes database records"]],
+    ["sqlx database reset -y", ["Deletes database records"]],
+    ["diesel database reset", ["Deletes database records"]],
+    ["php artisan migrate:fresh --seed", ["Deletes database records"]],
+    ["npx prisma migrate reset", ["Deletes database records"]],
+    ["supabase db reset", ["Deletes database records"]],
     ["cat .env", ["Touches .env"]],
     ["git push --no-verify origin main", ["Pushes to a remote", "Skips git hooks"]],
     ["git commit --no-verify -m fix", ["Skips git hooks"]],
@@ -39,7 +54,7 @@ test("risky commands get a plain warning", () => {
 });
 
 test("everyday commands don't get one", () => {
-  for (const command of ["npm test", "docker run --rm node:24 node -v", "git push-log", "git status", "ls -la", "grep -rn environment src", "npx tsc --noEmit", ""]) {
+  for (const command of ["npm test", "docker run --rm node:24 node -v", "docker compose down", "docker compose up -d -V", "docker volume ls", "sqlx migrate run", "php artisan migrate", "redis-cli ping", "git push-log", "git status", "ls -la", "grep -rn environment src", "npx tsc --noEmit", ""]) {
     assert.deepEqual(cautions("Bash", command), [], command);
   }
   assert.deepEqual(cautions("Read", "src/rm -rf notes.md"), []); // command patterns are for commands only

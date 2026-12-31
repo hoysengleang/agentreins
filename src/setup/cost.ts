@@ -38,6 +38,13 @@ function isOurs(env: Record<string, unknown>): boolean {
   return typeof env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT === "string" && OUR_ENDPOINT.test(env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT);
 }
 
+/** Where Claude Code's costs go: the port of an office, "other" for someone else's telemetry, or null when it's off. */
+export function costTarget(file = userSettingsPath()): number | "other" | null {
+  const env = read(file).env ?? {};
+  if (isOurs(env)) return Number(new URL(env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT).port);
+  return Object.keys(env).some((k) => k.startsWith("OTEL_") || k === "CLAUDE_CODE_ENABLE_TELEMETRY") ? "other" : null;
+}
+
 export function costOn(port: number, file = userSettingsPath()): void {
   const settings = read(file);
   const env: Record<string, unknown> = (settings.env ??= {});

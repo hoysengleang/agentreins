@@ -44,6 +44,12 @@ npx agentreins-office cost on
 
 Keep `npx agentreins-office` running and work as usual. If the office is closed, your agents carry on as normal.
 
+**Does it work?** Run this in your project. It checks every step and says how to repair a broken one:
+
+```bash
+npx agentreins-office doctor
+```
+
 ## The brakes
 
 | Brake | What happens | Set it |
@@ -92,6 +98,7 @@ npx agentreins-office [start]          Open the office
 npx agentreins-office init [dir]       Connect a project
 npx agentreins-office remove [dir]     Disconnect it
 npx agentreins-office cost on|off      Token and cost tracking (~/.claude/settings.json)
+npx agentreins-office doctor [dir]     Check that its agents reach the office
 
 --budget <usd>         Budget for each team
 --agent-budget <usd>   Limit for each sub-agent: dollars,
@@ -129,6 +136,8 @@ Tested live with Claude Code 2.1.355 and Codex 0.147.0 on Linux. The tests also 
 | One line per event: command, path, search or URL, or the first 200 characters of a prompt | Tool output |
 | Model, tokens and cost per agent | Account details from telemetry (dropped on arrival) |
 
+Passwords and keys in those lines are saved as `***`: in `postgres://user:***@host`, `PASSWORD=***`, `--password ***`, `mysql -p***`, `Bearer ***` and keys that start like `ghp_` or `sk-`. These are common shapes, not every secret. A request card shows the full command, so you know what you approve; it's never saved.
+
 One file: `~/.agentreins/agentreins.db`. Events older than 30 days are deleted at startup; delete the file to clear everything. agentreins never reads your Claude or Codex login.
 
 Codex's hooks carry no tokens, so agentreins reads them from the session logs of the agents it watches (`~/.codex/sessions`). Those logs also hold the conversation; only the numbers and the model name are kept.
@@ -140,6 +149,7 @@ Codex's hooks carry no tokens, so agentreins reads them from the session logs of
 - Hooks are small `curl` commands, so `curl` must be installed (macOS and Windows 10+ come with it).
 - Warnings on requests are simple pattern checks. No warning doesn't mean a command is safe.
 - Hooks don't say which sub-agent started which, so nested ones sit with the same team.
+- The loop brake counts a sub-agent's edit as progress for the lead, but not for the other sub-agents.
 - Costs are Claude Code's own estimates. For Codex, agentreins multiplies tokens by OpenAI's API prices ([the list](src/events/codex-usage.ts)). That isn't your bill: a ChatGPT plan is paid differently, and Fast mode's higher price isn't counted.
 
 ## Contributing

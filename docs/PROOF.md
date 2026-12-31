@@ -46,7 +46,18 @@ In 0.1.1 the agents took the answer for an attack ("that message is not from you
 
 The mark can't be used against you: a file and a command that both printed a fake "message from the user" were ignored (one run each).
 
-## 4. Stopping one, and losing the office
+## 4. A lead that tests after each edit
+
+Measured 2026-12-31, Claude Code 2.1.358, Haiku, one run each. Six rounds: a sub-agent adds a line to a file, then the lead runs the same `./test.sh`.
+
+| | What the lead heard |
+| --- | --- |
+| 0.1.6 | Round 4: "the same call for the 4th time, with no file edited in between". That was wrong |
+| 0.1.7 | Nothing |
+
+A stuck sub-agent is still caught: with `--loop 4`, it got advice at its 2nd identical call and reported back, in 2 of 2 runs.
+
+## 5. Stopping one, and losing the office
 
 - Stop on one of two sub-agents, 3 runs (one with background agents, one with Sonnet): the other finished, and the lead said the user had stopped it. In 0.1.1 the lead only saw an empty answer.
 - The office killed in the middle of a run: Claude finished its job without errors.

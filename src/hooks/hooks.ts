@@ -38,6 +38,7 @@ export class Hooks {
   /** Answer one hook call. Null means "carry on". */
   async handle(source: AgentTool, body: Buffer, project: string | undefined, res: ServerResponse): Promise<object | null> {
     const raw = JSON.parse(body.toString("utf8") || "{}");
+    if (typeof raw?.agentreins_test === "string") return { agentreins_test: raw.agentreins_test.slice(0, 100) }; // from `agentreins doctor`: nothing is saved
     if (this.repeated(raw, body)) return null;
     const ev = normalizeHook(raw, source, project);
     const session = this.store.session(ev.session_id);
@@ -162,7 +163,8 @@ export class Hooks {
 
   /** An agent making the same call over and over. The first time it goes too far, the user is asked (null, type "loop"). */
   private loopFor(ev: AgentEvent, raw: any): Verdict | null {
-    const times = this.loops.count(ev.session_id + ":" + ev.agent_id, ev.tool, raw?.tool_input, typeof raw?.cwd === "string" ? raw.cwd : undefined);
+    const lead = ev.agent_id === "main" ? undefined : ev.session_id + ":main";
+    const times = this.loops.count(ev.session_id + ":" + ev.agent_id, ev.tool, raw?.tool_input, typeof raw?.cwd === "string" ? raw.cwd : undefined, lead);
     const step = loopStep(times, this.loops.max);
     if (!step) return null;
     ev.reason = `Same call ${times} times`;
