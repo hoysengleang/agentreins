@@ -53,11 +53,13 @@ plugin/        the Claude Code plugin
 | `src/hooks/guard.ts` | The rules for limits and loops |
 | `src/hooks/replies.ts` | Reply formats, one per tool |
 | `src/events/normalize.ts` | Hook and telemetry payloads to events |
+| `src/events/secrets.ts` | Hides passwords and keys before a line is saved |
 | `src/events/codex-usage.ts` | Tokens from Codex's session logs, and the price list for its estimated dollars |
 | `src/hooks/approvals.ts` | Questions waiting for the user (in memory only) |
 | `src/store.ts` | SQLite: events, sessions, agents, limits |
 | `src/server/pages.ts`, `src/server/http.ts` | Live stream to open pages; small HTTP helpers |
 | `src/setup/init.ts`, `src/setup/cost.ts` | Edits to the user's settings, and undoing them |
+| `src/setup/doctor.ts` | `doctor`: checks every step from hook to office. Never runs a command it finds in a settings file |
 | `src/events/otlp-proto.ts` | Decoder for http/protobuf telemetry |
 | `src/setup/agents.ts` | Writes `.claude/agents/<name>.md` for hired sub-agents |
 | `src/term.ts` | Terminal colors and columns |
@@ -86,6 +88,7 @@ plugin/        the Claude Code plugin
 | --- | --- |
 | Change when an agent is warned or stopped | `src/hooks/guard.ts` and `test/hooks/guard.test.ts` |
 | Support another coding tool | `normalize.ts` (events), `replies.ts` (answers), `init.ts` (hooks), `HOOKS` in `server.ts` |
+| Hide another kind of secret | `src/events/secrets.ts` and `test/events/secrets.test.ts` |
 | Warn about another risky command | `ui/lib/cautions.js` and `test/ui/page.test.ts` |
 | Change a panel | Its file in `ui/panels/`, then show it in `ui/demo.js` |
 | Add a button | `data-act="name"` in the panel, and `name` in `ACTIONS` in `ui/actions.js` |

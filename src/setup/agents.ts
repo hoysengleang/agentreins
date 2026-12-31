@@ -38,7 +38,7 @@ function scan(dir: string, scope: AgentDef["scope"]): AgentDef[] {
 }
 
 /** Walk up to the enclosing git repo root when one exists, so hired agents land at the project root. */
-function rootOf(dir: string | null): string | null {
+export function rootOf(dir: string | null): string | null {
   if (!dir) return null;
   for (let cur = dir; ; ) {
     if (existsSync(join(cur, ".git"))) return cur;

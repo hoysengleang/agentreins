@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7 (2026-12-31)
+
+- **New: `npx agentreins-office doctor`.** Checks a project from hook to office: `curl`, hooks, ports, the office itself, a test event, costs. Each problem comes with the command that repairs it. Hooks stay silent when the office is closed, so until now nothing told you that nobody was watching.
+- **The loop brake no longer stops a lead that tests after each sub-agent's edit.** It only looked at the lead's own edits, so the 4th `cargo test` got advice, the 8th was refused and the 11th ended the turn. A sub-agent is still judged by its own edits, so a stuck one can't hide behind a busy teammate.
+- **Passwords and keys are hidden in the history.** `psql postgres://app:***@localhost/shop`. Common shapes only: see [What it stores](README.md#what-it-stores). Lines saved by older versions stay as they are.
+- New warnings for deleting databases and their volumes: `docker compose down -v`, `docker volume rm`, `dropdb`, `redis-cli FLUSHALL`, `dropDatabase()`, `migrate:fresh` and other resets.
+
 ## 0.1.6 (2026-12-28)
 
 - **Codex agents show tokens and an estimated cost,** at their desks, on their cards and per team. A `~` marks an estimate: tokens at OpenAI's API prices, not your bill. A model without a known price shows its tokens only.

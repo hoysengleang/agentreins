@@ -147,15 +147,22 @@ export class LoopWatch {
   /** `max` is how many times the same call may be made before someone steps in. 0 turns this off. */
   constructor(readonly max: number) {}
 
-  /** How often this agent has now made this same call since it last changed a file. `cwd` is the folder it works in. */
-  count(agent: string, tool: string | undefined, input: unknown, cwd?: string): number {
+  /**
+   * How often this agent has now made this same call since it last changed a file. `cwd` is the folder it works in.
+   * `lead` is who gave a sub-agent its work: a lead that tests after each sub-agent's edit isn't going in circles.
+   * The other way round doesn't count, or a stuck sub-agent could go on for as long as its teammates edit.
+   */
+  count(agent: string, tool: string | undefined, input: unknown, cwd?: string, lead?: string): number {
     if (!this.max || !tool || POLLING.test(tool)) return 0;
     const command = SHELL.test(tool) && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
     const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : stableJson(input))).digest("base64").slice(0, 12);
     const list = this.recent.get(agent) ?? [];
     this.recent.delete(agent); // re-added below, so the map stays ordered by last use
     const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command.replace(QUOTED, "")));
-    if (writes && !list.includes(key)) list.length = 0; // a new edit is progress
+    if (writes && !list.includes(key)) { // a new edit is progress
+      list.length = 0;
+      if (lead) this.recent.delete(lead);
+    }
     list.push(key);
     if (list.length > this.max * WINDOW) list.shift();
     this.recent.set(agent, list);
@@ -185,7 +192,7 @@ export function loopStep(n: number, max: number): "advise" | "ask" | "deny" | "s
 
 /** Facts, not orders: Claude takes hook text that sounds like a system command for an attack and ignores it. */
 export const loopText = (n: number) =>
-  `This is the same call for the ${nth(n)} time, with no file edited in between, so the result is likely to be the same again. ` +
+  `This is the same call for the ${nth(n)} time, and you haven't edited a file in between, so the result is likely to be the same again. ` +
   `Waiting first or adding an echo still counts as the same call. What helps now is another approach, or a report of what is blocking you.`;
 
 const nth = (n: number) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");

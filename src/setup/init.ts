@@ -14,27 +14,27 @@ export type InitOptions = {
 };
 
 /** What differs between the tools. Both keep hooks as { hooks: { Event: [{ hooks: [handler] }] } }. */
-const TOOLS = {
+export const TOOLS = {
   claude: { name: "Claude Code", command: "claude", events: CLAUDE_HOOK_EVENTS, file: (shared: boolean) => join(".claude", shared ? "settings.json" : "settings.local.json") },
   codex: { name: "Codex", command: "codex", events: CODEX_HOOK_EVENTS, file: () => join(".codex", "hooks.json") },
 };
 
 const LOCAL = /\bhttp:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/hooks\/(claude|codex)\b/;
-const isOurs = (h: any) => LOCAL.test(String(h?.type === "http" ? h.url : h?.type === "command" ? h.command : "")); // "http" up to 0.1.0
+export const isOurs = (h: any) => LOCAL.test(String(h?.type === "http" ? h.url : h?.type === "command" ? h.command : "")); // "http" up to 0.1.0
 
 /**
  * The hook itself: pass the event on, and print the answer. Claude Code can also send events over HTTP without curl, but
  * then it shows an error under every tool call while the office is closed. This stays silent, and takes about 5 ms.
  * -q and --noproxy keep the user's curl settings and proxy out of it; "|| exit 0" works in sh and in Windows' cmd.
  */
-const handler = (url: string, timeout: number) => ({
+export const handler = (url: string, timeout: number) => ({
   type: "command", command: `curl -q -sf --noproxy "*" -m ${Math.max(1, timeout - 1)} --data-binary @- "${url}" || exit 0`, timeout,
 });
 
 /** Seconds the tool waits for an answer. Questions may wait for you in the office (up to 110 s). */
-const timeoutFor = (event: string) => (event === "PermissionRequest" || event === "PreToolUse" ? 120 : event === "SessionEnd" ? 3 : 10);
+export const timeoutFor = (event: string) => (event === "PermissionRequest" || event === "PreToolUse" ? 120 : event === "SessionEnd" ? 3 : 10);
 
-function readSettings(file: string): any {
+export function readSettings(file: string): any {
   if (!existsSync(file)) return {};
   try {
     return JSON.parse(readFileSync(file, "utf8"));
@@ -87,6 +87,7 @@ export function init(opts: InitOptions): void {
     ["3", opts.codex ? `${cmd("/hooks")}  in Codex: look at the new hooks and trust them, or they won't run` : `${cmd(`${RUN} cost on${flag}`)}  optional, shows tokens and cost`],
   ]);
   console.log(`\n  ${dim(`If the office is closed, ${tool.name} carries on as normal.`)}`);
+  console.log(`  ${dim(`Check that it works: ${RUN} doctor`)}`);
   console.log(`  ${dim(`Undo: ${RUN} remove${opts.codex ? " --codex" : opts.shared ? " --shared" : ""}`)}\n`);
 }
 

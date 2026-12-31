@@ -43,7 +43,7 @@ function askCard(p) {
     h("header", {}, s ? h("span", { class: "face" }, face(s, a)) : null,
       h("div", {}, h("h2", {}, `${roleName(a)} ${s ? nameOf(s, a) ?? "" : ""}`.trim() + (loop ? " is going in circles" : " needs your OK")),
         h("p", {}, p.project !== state.project ? h("button", { type: "button", class: "btn link", "data-act": "floor", "data-floor": p.project }, `In ${p.project}`) : s ? teamTitle(s) : p.project))),
-    h("p", { class: "ask-tool" }, loop ? [h("b", {}, `The same ${p.tool} call, ${p.times} times`), ", with no file edited in between:"] : ["Use ", h("b", {}, p.tool ?? "a tool"), " to run or open:"]),
+    h("p", { class: "ask-tool" }, loop ? [h("b", {}, `The same ${p.tool} call, ${p.times} times`), ", without editing a file in between:"] : ["Use ", h("b", {}, p.tool ?? "a tool"), " to run or open:"]),
     h("pre", { tabindex: "0" }, p.preview ? [p.detail, p.preview].filter(Boolean).join("\n\n") : p.detail || "(no details)"),
     risks.length ? h("ul", { class: "risks", "aria-label": "Worth checking" }, risks.map((r) => h("li", {}, icon("warn"), r))) : null,
     loop ? h("div", { class: "row" }, btn("deny", "primary", "Try something else"), btn("allow", "", "Carry on"), h("button", { type: "button", class: "btn danger slim", "data-act": "stop", "data-session": p.session_id, "data-id": p.agent_id }, "Stop"))

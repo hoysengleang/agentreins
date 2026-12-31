@@ -320,6 +320,23 @@ test("with the page open, a loop raises a hand and waits for the user", async ()
   } finally { close(); }
 });
 
+test("a lead that tests after each sub-agent's edit isn't going in circles, but one that just repeats is", async () => {
+  await hook("o5", "UserPromptSubmit", { prompt: "build it" });
+  const lead = () => hook("o5", "PreToolUse", { tool_name: "Bash", tool_input: { command: "cargo test" } });
+  for (let i = 1; i <= 12; i++) {
+    await hook("o5", "SubagentStart", { agent_id: "c" + i, agent_type: "coder" });
+    await hook("o5", "PreToolUse", { agent_id: "c" + i, tool_name: "Edit", tool_input: { file_path: `/tmp/shop/m${i}.rs`, old_string: "a", new_string: "b" } });
+    await hook("o5", "SubagentStop", { agent_id: "c" + i, agent_type: "coder" });
+    assert.equal((await lead()).body, "", `test run ${i}`);
+  }
+  await hook("o6", "UserPromptSubmit", { prompt: "another team" });
+  await hook("o6", "PreToolUse", { agent_id: "x", tool_name: "Edit", tool_input: { file_path: "/tmp/shop/other.rs", old_string: "a", new_string: "b" } });
+  const answers: Res[] = [];
+  for (let i = 0; i < 7; i++) answers.push(await lead());
+  assert.match(said(answers[2]).additionalContext, /4th time, and you haven't edited a file in between/);
+  assert.equal(said(answers[6]).permissionDecision, "deny", "another team's edit doesn't count, and neither does nobody's");
+});
+
 test("waiting before the same call doesn't get around the loop brake", async () => {
   await hook("o4", "UserPromptSubmit", { prompt: "wait for the build" });
   const answers: Res[] = [];
@@ -566,6 +583,22 @@ test("SSE Pages.send ignores closed or throwing responses without crashing", asy
   assert.ok(written.some((c) => c.includes('"kind":"event"')));
   pages.close();
   assert.equal(pages.watching, false);
+});
+
+test("a password in a request is shown to the user who decides, and never saved", async () => {
+  const close = await openPage();
+  try {
+    const command = "psql postgres://app:hunter2@localhost/shop";
+    const held = hook("pw1", "PermissionRequest", { tool_name: "Bash", tool_input: { command }, permission_suggestions: [{ type: "addRules", behavior: "allow", rules: [{ toolName: "Bash", ruleContent: command }] }] });
+    const q = await waitForApproval("pw1");
+    assert.equal(q.detail, command, "you approve exactly what will run");
+    await api("/api/decide", { id: q.id, choice: "always" });
+    assert.match((await held).body, /hunter2/, "the tool gets its own rule back unchanged");
+    const saved = (await call("GET", "/api/project?name=shop&events=2000")).json();
+    assert.equal(JSON.stringify(saved).includes("hunter2"), false);
+    const approval = saved.events.find((e: any) => e.session_id === "pw1" && e.type === "approval");
+    assert.deepEqual([approval.summary, approval.reason], ["psql postgres://app:***@localhost/shop", "Always allow Bash(psql postgres://app:***@localhost/shop)"]);
+  } finally { close(); }
 });
 
 test("open requests on every floor are listed together", async () => {

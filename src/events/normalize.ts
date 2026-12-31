@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { hideSecrets } from "./secrets.js";
 
 /** The coding tools agentreins listens to. */
 export type AgentTool = "claude-code" | "codex";
@@ -108,7 +109,7 @@ function relativize(summary: string | undefined, cwd: string | undefined): strin
 
 function clip(s: string | undefined): string | undefined {
   if (!s) return undefined;
-  const one = s.replace(/\s+/g, " ").trim();
+  const one = hideSecrets(s.replace(/\s+/g, " ").trim()); // before it's cut, or half a password is left over
   return one.length > MAX_SUMMARY ? one.slice(0, MAX_SUMMARY - 1) + "…" : one;
 }
 

@@ -3,7 +3,7 @@
 
 /** @type {[RegExp, string][]} */
 const COMMAND = [
-  [/(?<![\w-])rm\s+(?!--help)\S|\brmdir\b|\bshred\b|\bgit\s+clean\b|\bfind\b.*\s-delete\b/, "Deletes files"],
+  [/(?<![\w-]|\bvolume\s)rm\s+(?!--help)\S|\brmdir\b|\bshred\b|\bgit\s+clean\b|\bfind\b.*\s-delete\b/, "Deletes files"],
   [/\bsudo\b|\bdoas\b/, "Runs as administrator"],
   [/\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da|fi)?sh\b|\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(python3?|node|perl|ruby)\b|\b(ba|z)?sh\s+(-c\s+)?["']?[<$]\(\s*(curl|wget)\b/, "Downloads and runs a script"],
   [/\bgit\s+push\b[^;&|]*\s(--force(-with-lease)?\b|-\w*f\w*\b|\+\S)/, "Overwrites history on the remote"],
@@ -12,7 +12,9 @@ const COMMAND = [
   [/\b(npm|pnpm|yarn|cargo|poetry)\s+publish\b|\btwine\s+upload\b|\bgh\s+release\s+create\b/, "Publishes a release"],
   [/\b(npm|pnpm|yarn|bun)\s+(i|install|add|ci)\b|\b(pip3?|uv\s+pip|cargo|gem|go|brew|apt|apt-get|dnf)\s+install\b|\b(uv|poetry|cargo)\s+add\b|\bnpx\s+(-y|--yes)\b/, "Installs packages"],
   [/\bch(mod|own|grp)\b/, "Changes file permissions"],
-  [/\b(drop|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b/i, "Deletes database records"],
+  [/\b(drop|truncate)\s+(table|database|schema)\b|\bdelete\s+from\b|\bdropdb\s+(?!--help)\S|\bmysqladmin\b[^;&|]*\sdrop\b|\bredis-cli\b[^;&|]*\sflush(all|db)\b|\bdropDatabase\s*\(/i, "Deletes database records"],
+  [/\b(sqlx|diesel)\s+database\s+(drop|reset)\b|\bprisma\s+migrate\s+reset\b|\bsupabase\s+db\s+reset\b|\bmigrate:(fresh|refresh|reset)\b|\bdb:(drop|reset)\b/, "Deletes database records"],
+  [/\bdocker\s+volume\s+(rm|remove|prune)\b|\bdocker(-compose|\s+compose)\b[^;&|]*\sdown\b[^;&|]*\s(-v|--volumes)\b|\bdocker\s+system\s+prune\b[^;&|]*\s--volumes\b/, "Deletes Docker volumes"],
   [/\bcurl\b[^;&|]*\s(-d|--data\S*|-F|--form\S*|-T|--upload-file|(-X|--request)\s*(POST|PUT|PATCH|DELETE))\b|\b(scp|rsync)\b[^;&|]*\s\S+:\S*/, "Sends data over the network"],
   [/\bgit\s+(push|commit)\b[^;&|]*\s--no-verify\b/, "Skips git hooks"],
   [/\bkill(all)?\b|\bpkill\b|\bsystemctl\s+(stop|restart|disable)\b/, "Stops running programs"],
@@ -23,7 +25,7 @@ const SENSITIVE = /(^|[\s/"'=<>])(\.env(\.\w+)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.ne
 export function cautions(tool, detail) {
   const text = String(detail ?? "");
   const out = [];
-  if (/^(Bash|PowerShell)$/.test(tool ?? "")) for (const [re, label] of COMMAND) if (re.test(text)) out.push(label);
+  if (/^(Bash|PowerShell)$/.test(tool ?? "")) for (const [re, label] of COMMAND) if (re.test(text) && !out.includes(label)) out.push(label);
   if (out.includes("Overwrites history on the remote")) out.splice(out.indexOf("Pushes to a remote"), 1);
   const m = text.match(SENSITIVE);
   if (m) out.push(`Touches ${m[2]}`);

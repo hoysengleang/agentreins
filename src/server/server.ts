@@ -13,7 +13,7 @@ import type { AgentTool } from "../events/normalize.js";
 import { decodeOtlpLogs } from "../events/otlp-proto.js";
 import { Pages } from "./pages.js";
 import { Store, QUIET_AFTER } from "../store.js";
-import { bold, cmd, dim, green, portFlag, rows, RUN } from "../term.js";
+import { bold, cmd, dim, green, portFlag, rows, RUN, version } from "../term.js";
 
 export type ServerOptions = {
   port: number; host: string; dbPath: string; defaultBudget: number | null;
@@ -95,6 +95,7 @@ export function startServer(opts: ServerOptions) {
     if (file) return void res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", ...PAGE_SAFETY }).end(file.body);
     switch (url.pathname) {
       case "/stream": return pages.add(res);
+      case "/api/health": return sendJson(res, 200, { app: "agentreins", version: version() });
       case "/api/projects": return sendJson(res, 200, store.projects());
       // Every open question on every floor, so one never waits unseen behind another project's tab.
       case "/api/approvals": return sendJson(res, 200, approvals.list());
