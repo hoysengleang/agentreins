@@ -20,7 +20,11 @@ export type AgentEvent = {
   summary?: string;
   decision?: "allow" | "advise" | "deny" | "stop" | null;
   reason?: string;
+  /** Set when a brake steps in. `first`: it hasn't said anything to this agent about this yet. Saved as a brake of its own, see Store.saveBrake(). */
+  brake?: { kind: BrakeKind; first: boolean };
 };
+
+export type BrakeKind = "loop" | "limit" | "budget";
 
 export type EventType =
   | "prompt"

@@ -138,5 +138,11 @@ const WHAT = {
 };
 /** What an event was, in a word or two. */
 export const whatOf = (ev) => (ev.decision === "stop" ? "Stopped" : ev.decision === "advise" ? "Warned" : ev.decision === "deny" && ev.type !== "approval" ? "Refused" : ev.type === "approval" ? (ev.decision === "allow" ? "Approved" : "Denied") : WHAT[ev.type] ?? ev.type);
+const STEPS = { advise: "Warned", ask: "Asked you", deny: "Refused", stop: "Stopped" };
+/** A brake in words: how far it went, and why. A limit isn't about one call, so its call isn't shown. */
+export const brakeText = (b) => ({ what: STEPS[b.step] ?? b.step, why: [b.reason, b.kind === "loop" && [b.tool, b.summary].filter(Boolean).join(" ")].filter(Boolean).join(": ") });
+/** Brakes nobody has judged yet. */
+export const unmarked = (brakes) => (brakes ?? []).filter((b) => !b.mark).length;
+
 /** Its color: "bad", "wait", "good" or none. */
 export const toneOf = (ev) => (ev.decision === "stop" || ev.decision === "deny" || ev.type === "tool_error" || ev.type === "budget" ? "bad" : ev.type === "permission" || ev.type === "loop" || ev.decision === "advise" ? "wait" : ev.type === "approval" || ev.type === "prompt" || ev.type === "agent_start" ? "good" : "");

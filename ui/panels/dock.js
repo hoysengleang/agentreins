@@ -1,10 +1,11 @@
-// Below the office: the timeline with its replay buttons, and the searchable log.
+// Below the office: the timeline with its replay buttons, the searchable log, and the brakes to judge.
 import { h, icon, render, $ } from "../lib/dom.js";
 import { lanesOf } from "../timeline/replay.js";
-import { clock, roleName, teamTitle, toneOf, whatOf } from "../lib/labels.js";
+import { brakeText, clock, roleName, teamTitle, toneOf, unmarked, whatOf } from "../lib/labels.js";
 import { state, serverNow } from "../state.js";
 import { timeline } from "../stage.js";
 
+const who = (x) => (x.agent_id === "main" ? "Lead" : `${roleName(x)} ${state.names.get(x.session_id + ":" + x.agent_id) ?? ""}`);
 const RANGES = [[300, "5 min"], [900, "15 min"], [3600, "1 hour"], [0, "All"]];
 
 export function windowNow() {
@@ -23,9 +24,28 @@ export function renderTimeline() {
 
 export function renderLog() {
   const q = $("logFind").value.trim().toLowerCase();
-  const rows = (state.shown?.events ?? []).map((ev) => ({ ev, who: ev.agent_id === "main" ? "Lead" : `${roleName(ev)} ${state.names.get(ev.session_id + ":" + ev.agent_id) ?? ""}`, what: whatOf(ev), text: [ev.tool, ev.summary, ev.reason].filter(Boolean).join("  ") }))
+  const rows = (state.shown?.events ?? []).map((ev) => ({ ev, who: who(ev), what: whatOf(ev), text: [ev.tool, ev.summary, ev.reason].filter(Boolean).join("  ") }))
     .filter((r) => !q || `${r.who} ${r.what} ${r.text}`.toLowerCase().includes(q)).slice(0, 300);
   render($("logRows"), rows.length ? rows.map(({ ev, who, what, text }) => h("tr", { "data-key": "l" + ev.id },
     h("td", {}, h("button", { type: "button", "data-act": "replayFrom", "data-ts": ev.ts, title: "Replay from here" }, clock(ev.ts))), h("td", {}, who), h("td", { class: toneOf(ev) }, what), h("td", {}, text)))
     : h("tr", {}, h("td", { colspan: "4", class: "quiet" }, q ? "Nothing matches that filter." : "No activity yet.")));
+}
+
+const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
+/** Today's brakes show the time, older ones the day too. */
+const when = (ts) => (day(ts) === day(serverNow()) ? "" : day(ts) + " ") + clock(ts);
+const MARKS = [["right", "Right", "It needed that"], ["wrong", "Wrong", "It was doing fine"]];
+
+/** One row per brake, however many steps it took. The tab counts the ones you haven't judged yet. */
+export function renderBrakes() {
+  const brakes = state.detail?.brakes ?? [], open = unmarked(brakes);
+  render($("tabBrakes"), "Brakes", open ? h("span", { class: "count", title: `${open} not marked right or wrong yet` }, open) : null);
+  if (state.view !== "brakes") return;
+  render($("brakeRows"), brakes.length ? brakes.map((b) => {
+    const { what, why } = brakeText(b), name = who(b);
+    return h("tr", { "data-key": "b" + b.id },
+      h("td", {}, state.history[0]?.ts <= b.ts ? h("button", { type: "button", "data-act": "replayFrom", "data-ts": b.ts, title: "Replay from here" }, when(b.ts)) : when(b.ts)), h("td", {}, name), h("td", { class: b.step === "deny" || b.step === "stop" ? "bad" : "wait" }, what),
+      h("td", {}, h("div", { class: "seg", role: "group", "aria-label": `Was it right? ${name}, ${what}` }, MARKS.map(([mark, text, title]) => h("button", { type: "button", "data-act": "mark", "data-id": b.id, "data-mark": mark, "aria-pressed": String(b.mark === mark), title }, text)))),
+      h("td", {}, why));
+  }) : h("tr", {}, h("td", { colspan: "5", class: "quiet" }, "No brake has stepped in yet.")));
 }

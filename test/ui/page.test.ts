@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
-import { STATUS, activityOf, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
+import { STATUS, activityOf, brakeText, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle, unmarked } from "../../ui/lib/labels.js";
 import { appendEvents, lanesOf, officeAt } from "../../ui/timeline/replay.js";
 import { QUIET_AFTER, Store } from "../../src/store.js";
 import type { AgentEvent, EventType } from "../../src/events/normalize.js";
@@ -103,6 +103,14 @@ test("labels say what an agent is doing", () => {
   assert.equal(teamTitle({ session_id: "7f3a91c2", task: null }), "Team 7f3a");
   assert.equal(teamTitle({ session_id: "7f3a91c2", task: "Fix the cart" }), "Fix the cart");
   assert.deepEqual([12.345, 0.05, 0.0012].map(money), ["$12.35", "$0.050", "$0.0012"]);
+});
+
+test("a brake says how far it went and why, and unmarked ones are counted", () => {
+  const loop = { kind: "loop", step: "ask", tool: "Bash", summary: "npm test", reason: "Same call 8 times", mark: null };
+  const limit = { kind: "limit", step: "deny", tool: "Read", summary: "src/cart.ts", reason: "Reached its limit of 40 tool calls, asked to report", mark: "right" };
+  assert.deepEqual(brakeText(loop), { what: "Asked you", why: "Same call 8 times: Bash npm test" });
+  assert.deepEqual(brakeText(limit), { what: "Refused", why: "Reached its limit of 40 tool calls, asked to report" }, "a limit isn't about that one file");
+  assert.deepEqual([unmarked([loop, limit]), unmarked([]), unmarked(undefined)], [1, 0, 0]);
 });
 
 const DAY: AgentEvent[] = [

@@ -56,6 +56,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" id="tabTimeline" type="button" data-act="view" data-view="timeline" aria-controls="timeline" aria-selected="true">Timeline</button>
       <button role="tab" id="tabLog" type="button" data-act="view" data-view="log" aria-controls="log" aria-selected="false">Log</button>
+      <button role="tab" id="tabBrakes" type="button" data-act="view" data-view="brakes" aria-controls="brakes" aria-selected="false"></button>
     </div>
     <div class="transport" id="transport"></div>
     <ul class="keys" id="keys" aria-label="Colors">
@@ -78,6 +79,12 @@
     <table>
       <thead><tr><th>Time</th><th>Agent</th><th>Event</th><th>Detail</th></tr></thead>
       <tbody id="logRows"></tbody>
+    </table>
+  </div>
+  <div class="log-view" id="brakes" role="tabpanel" aria-labelledby="tabBrakes" hidden>
+    <table>
+      <thead><tr><th>Time</th><th>Agent</th><th>Brake</th><th>Was it right?</th><th>Why it stepped in</th></tr></thead>
+      <tbody id="brakeRows"></tbody>
     </table>
   </div>
 </section>

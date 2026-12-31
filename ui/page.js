@@ -11,7 +11,7 @@ import { renderTeams } from "./panels/teams.js";
 import { setApprovals, renderAsks } from "./panels/requests.js";
 import { renderCard } from "./panels/agent.js";
 import { loadStaff } from "./panels/staff.js";
-import { windowNow, renderTimeline, renderLog } from "./panels/dock.js";
+import { windowNow, renderTimeline, renderLog, renderBrakes } from "./panels/dock.js";
 
 const wide = matchMedia("(min-width: 1000px)");
 
@@ -81,6 +81,7 @@ export function renderAll({ teleport } = {}) {
   renderCard();
   renderTimeline();
   if (state.view === "log") renderLog();
+  renderBrakes();
   layoutPanels();
 }
 

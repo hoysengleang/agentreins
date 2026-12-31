@@ -33,6 +33,7 @@ export class DemoOffice {
     this.events = []; // oldest first
     this.state = emptyState();
     this.pending = [];
+    this.brakes = []; // newest first, as the server sends them
     this.workers = new Map(); // key -> { next, step, asking }
     this.nextId = 1;
     this.asked = 0;
@@ -48,6 +49,14 @@ export class DemoOffice {
     if (this.events.length > 3000) this.events.splice(0, 500);
     applyEvent(this.state, ev);
     return ev;
+  }
+  /** A brake stepped in with event `ev`. The same one going further only changes its last row. */
+  brake(ev, kind) {
+    const step = ev.decision ?? "ask", b = this.brakes.find((x) => x.session_id === ev.session_id && x.agent_id === ev.agent_id && x.kind === kind && x.step === "advise" && step !== "advise");
+    const now = { step, tool: ev.tool, summary: ev.summary, reason: ev.reason };
+    if (b) return Object.assign(b, now);
+    this.brakes.unshift({ id: ev.id, ts: ev.ts, project: ev.project, session_id: ev.session_id, agent_id: ev.agent_id, agent_type: ev.agent_type, kind, mark: null, ...now });
+    return this.brakes[0];
   }
   agent(session_id, agent_id) { return this.state.get(session_id)?.agents.get(agent_id); }
 
@@ -109,9 +118,12 @@ export class DemoOffice {
     // one earlier question, already answered
     past.push([t0 + 455, SHOP, CHECKOUT, "c0de0003", "general-purpose", "permission", { tool: "Bash", summary: "npx prisma migrate dev" }]);
     past.push([t0 + 474, SHOP, CHECKOUT, "c0de0003", "general-purpose", "approval", { tool: "Bash", summary: "npx prisma migrate dev", decision: "allow" }]);
+    // and one earlier brake, already judged
+    past.push([t0 + 512, SHOP, CHECKOUT, "a11ce001", "Explore", "tool_call", { tool: "Grep", summary: "createPaymentIntent", decision: "advise", reason: "Same call 4 times" }]);
     past.sort((a, b) => a[0] - b[0]);
     for (const [ts, p, sid, aid, type, kind, more] of past) {
-      this.emit(ts, p, sid, aid, type, kind, more);
+      const ev = this.emit(ts, p, sid, aid, type, kind, more);
+      if (ev.decision === "advise") this.brake(ev, "loop").mark = "right";
       if (kind === "tool_call") this.spend(sid, aid, aid === "main" ? 1.6 : 1);
     }
     this.state.get(CHECKOUT).session.budget_usd = 5;
@@ -124,7 +136,8 @@ export class DemoOffice {
   ask(w, q = ASKS[this.asked++ % ASKS.length]) {
     const t = now(), kind = q.kind ?? "permission";
     w.asking = true;
-    this.emit(t, w.project, w.sid, w.aid, w.type, kind, { tool: q.tool, summary: q.detail, reason: q.times ? `Same call ${q.times} times` : undefined });
+    const ev = this.emit(t, w.project, w.sid, w.aid, w.type, kind, { tool: q.tool, summary: q.detail, reason: q.times ? `Same call ${q.times} times` : undefined });
+    if (kind === "loop") this.brake(ev, "loop");
     this.pending.push({ kind, times: q.times, id: "demo-" + this.nextId, session_id: w.sid, agent_id: w.aid, agent_type: w.type, project: w.project, tool: q.tool, detail: q.detail, always: q.always ? { label: q.always } : undefined, created: t, expires: t + 90 });
   }
 
@@ -146,7 +159,8 @@ export class DemoOffice {
       const over = s.budget_usd != null && s.cost_usd >= s.budget_usd, share = limitShare(this.withLimits(w.project, a)) ?? 0;
       if (s.stop_requested || a.stop_requested || over || (share >= 1 && !w.busy)) {
         const reason = s.stop_requested || a.stop_requested ? "Stopped from agentreins" : over ? "Budget reached" : "Reached its limit";
-        this.emit(t, w.project, w.sid, w.aid, w.type, "tool_call", { decision: "stop", reason });
+        const ev = this.emit(t, w.project, w.sid, w.aid, w.type, "tool_call", { decision: "stop", reason });
+        if (!s.stop_requested && !a.stop_requested) this.brake(ev, over ? "budget" : "limit");
         if (share >= 1) { a.own = { usd: 0, minutes: 0, calls: 0 }; w.told = false; } // when it comes back, it may carry on
         a.stop_requested = 0;
         this.workers.delete(key);
@@ -170,7 +184,8 @@ export class DemoOffice {
       } else {
         const warn = share >= 0.8 && !w.told;
         if (warn) w.told = true;
-        this.emit(t, w.project, w.sid, w.aid, w.type, "tool_call", { tool, summary, ...(warn ? { decision: "advise", reason: `Told to wrap up: ${Math.floor(share * 100)}% of its limit used` } : {}) });
+        const ev = this.emit(t, w.project, w.sid, w.aid, w.type, "tool_call", { tool, summary, ...(warn ? { decision: "advise", reason: `Told to wrap up: ${Math.floor(share * 100)}% of its limit used` } : {}) });
+        if (warn) this.brake(ev, "limit");
         this.spend(w.sid, w.aid, 0.5);
         w.step++;
         w.busy = true;
@@ -194,12 +209,17 @@ export class DemoOffice {
     if (url.pathname === "/api/project") {
       const name = q.get("name"), events = this.events.filter((e) => e.project === name).slice(-Number(q.get("events") ?? 300)).reverse();
       const sessions = all.sessions.filter((s) => s.project === name).map((s) => ({ ...s, agents: s.agents.map((a) => this.withLimits(name, a)) }));
-      return structuredClone({ ...all, events, sessions, limits: this.limits[name], approvals: this.pending.filter((p) => p.project === name), quiet_after: DEMO_QUIET_AFTER });
+      return structuredClone({ ...all, events, sessions, limits: this.limits[name], brakes: this.brakes.filter((b) => b.project === name), approvals: this.pending.filter((p) => p.project === name), quiet_after: DEMO_QUIET_AFTER });
     }
     if (url.pathname === "/api/agents" && !body) {
       return { project: [{ name: "test-runner", description: "Runs the tests and fixes failures. Use after code changes.", tools: "Read, Edit, Bash", scope: "project" }], personal: [{ name: "web-reader", description: "Reads documentation and articles, then reports back.", tools: "WebFetch, WebSearch", model: "haiku", scope: "personal" }], tools: ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"], models: ["inherit", "sonnet", "opus", "haiku", "fable"], projectDir: null };
     }
     if (url.pathname === "/api/agents") throw new Error("This is the demo office, so nobody can be hired here. Connect a project first.");
+    if (url.pathname === "/api/mark") {
+      this.brakes.find((b) => b.id === body.id).mark = body.mark;
+      this.onChange();
+      return { ok: true };
+    }
     const entry = this.state.get(body?.session_id);
     if (url.pathname === "/api/decide") {
       const p = this.pending.find((x) => x.id === body.id);

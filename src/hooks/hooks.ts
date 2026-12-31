@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { STOPPED, type Approvals, type Question } from "./approvals.js";
-import { LoopWatch, limitStep, loopStep, loopText } from "./guard.js";
+import { LimitTalk, LoopWatch, limitStep, loopStep, loopText } from "./guard.js";
 import { CodexUsage } from "../events/codex-usage.js";
 import { costsFromOtlp, normalizeHook, type AgentEvent, type AgentTool } from "../events/normalize.js";
 import type { Pages } from "../server/pages.js";
@@ -89,7 +89,7 @@ export class Hooks {
         this.store.requestStop(session_id);
         this.save({
           v: 0, ts: Date.now() / 1000, source: "agentreins", project: s.project, session_id, agent_id: "main",
-          type: "budget", decision: "stop", reason: `Budget of ${usd(s.budget_usd)} reached (${usd(s.cost_usd)} spent)`,
+          type: "budget", decision: "stop", reason: `Budget of ${usd(s.budget_usd)} reached (${usd(s.cost_usd)} spent)`, brake: { kind: "budget", first: true },
         }, null);
       }
       this.pages.send({ kind: "cost", session_id });
@@ -108,8 +108,16 @@ export class Hooks {
 
   private save(ev: AgentEvent, cwd: string | null, source?: AgentTool): void {
     ev.id = this.store.record(ev, cwd);
+    if (ev.brake) this.saveBrake(ev, ev.brake);
     if (source && ev.decision === "stop") this.store.markStopped(ev.session_id, ev.agent_id, stopStaysOn(source));
     this.pages.send({ kind: "event", event: ev });
+  }
+
+  private saveBrake(ev: AgentEvent, { kind, first }: NonNullable<AgentEvent["brake"]>): void {
+    const who = ev.session_id + ":" + ev.agent_id;
+    const known = first ? undefined : kind === "loop" ? this.loops.brake(who) : this.store.lastBrake(ev.session_id, ev.agent_id, kind);
+    const id = this.store.saveBrake(ev, kind, known);
+    if (kind === "loop") this.loops.setBrake(who, id);
   }
 
   /** A stop from the user, or a team budget that's spent. */
@@ -158,6 +166,7 @@ export class Hooks {
     if (step.stage !== a.limit_stage) this.store.setLimitStage(ev.session_id, ev.agent_id, step.stage, ev.ts);
     ev.decision = step.do;
     ev.reason = step.note;
+    ev.brake = { kind: "limit", first: a.limit_stage === LimitTalk.nothing };
     return { do: step.do, text: step.text };
   }
 
@@ -168,6 +177,7 @@ export class Hooks {
     const step = loopStep(times, this.loops.max);
     if (!step) return null;
     ev.reason = `Same call ${times} times`;
+    ev.brake = { kind: "loop", first: false };
     if (step === "advise" || step === "stop") {
       ev.decision = step;
       return { do: step, text: step === "stop" ? `Kept repeating the same call (${times} times)` : loopText(times) };

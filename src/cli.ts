@@ -23,6 +23,7 @@ Usage:
   ${RUN} remove [dir]     Disconnect it again
   ${RUN} cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
   ${RUN} doctor [dir]     Check that a project's agents really reach the office
+  ${RUN} report [dir]     A project's last days in short: work, cost, and brakes right or wrong
 
 Brakes (start). You can change the first four per project, team or agent in the office:
   --budget <usd>         Stop a team when it has spent this much
@@ -35,7 +36,8 @@ Brakes (start). You can change the first four per project, team or agent in the 
 Options:
   --port <n>             Port (default 7788, or AGENTREINS_PORT)
   --db <path>            History (default ~/.agentreins/agentreins.db, or AGENTREINS_DB)
-  --project <name>       init: name shown in the office (default: folder name)
+  --project <name>       init: name shown in the office (default: folder name). report: which project
+  --days <n>             report: how far back, up to 30 days (default 14)
   --codex                init/remove: connect Codex instead of Claude Code (.codex/hooks.json)
   --shared               init/remove: use .claude/settings.json (committed, affects teammates)
   -v, --version          Print version
@@ -60,6 +62,7 @@ function readArgs() {
         codex: { type: "boolean", default: false },
         shared: { type: "boolean", default: false },
         project: { type: "string" },
+        days: { type: "string" },
         version: { type: "boolean", short: "v" },
         help: { type: "boolean", short: "h" },
       },
@@ -79,12 +82,19 @@ const COUNT: Rule = [(n) => n > 0 && Number.isInteger(n), "a whole number above 
 const upTo = (max: number): Rule => [(n) => n >= 0 && n <= max && Number.isInteger(n), `a whole number from 0 to ${max}`];
 
 /** A number option, or null when it isn't given. */
-function number(name: "budget" | "agent-budget" | "agent-minutes" | "agent-calls" | "loop" | "approve-wait", [ok, words]: Rule): number | null {
+function number(name: "budget" | "agent-budget" | "agent-minutes" | "agent-calls" | "loop" | "approve-wait" | "days", [ok, words]: Rule): number | null {
   const text = values[name], n = Number(text);
   if (text == null) return null;
   if (!text.trim() || !Number.isFinite(n) || !ok(n)) throw new Error(`--${name} must be ${words}`);
   return n;
 }
+/** Node 22 and 24 call node:sqlite experimental on every run; hide that one warning, keep all others. */
+function hideSqliteWarning(): void {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...rest: any[]) =>
+    String(warning).startsWith("SQLite is an experimental feature") ? undefined : (emitWarning as any).call(process, warning, ...rest)) as typeof process.emitWarning;
+}
+const dbPath = values.db ?? process.env.AGENTREINS_DB ?? join(homedir(), ".agentreins", "agentreins.db");
 const givenPort = values.port ?? process.env.AGENTREINS_PORT;
 const port = Number(givenPort ?? DEFAULT_PORT);
 
@@ -96,17 +106,13 @@ try {
   } else if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`invalid port: ${values.port}`);
   } else if (command === "start") {
-    const dbPath = values.db ?? process.env.AGENTREINS_DB ?? join(homedir(), ".agentreins", "agentreins.db");
     const options = {
       port, host: "127.0.0.1", dbPath, defaultBudget: number("budget", ABOVE_0),
       agentLimits: { usd: number("agent-budget", ABOVE_0), minutes: number("agent-minutes", ABOVE_0), calls: number("agent-calls", COUNT) },
       loop: number("loop", upTo(1000)) ?? DEFAULT_LOOP,
       approveWait: number("approve-wait", upTo(110)) ?? 90,
     };
-    // Node 22 and 24 call node:sqlite experimental on every run; hide that one warning, keep all others.
-    const emitWarning = process.emitWarning;
-    process.emitWarning = ((warning: string | Error, ...rest: any[]) =>
-      String(warning).startsWith("SQLite is an experimental feature") ? undefined : (emitWarning as any).call(process, warning, ...rest)) as typeof process.emitWarning;
+    hideSqliteWarning();
     const { startServer } = await import("./server/server.js");
     startServer(options);
   } else if (command === "init") {
@@ -115,6 +121,11 @@ try {
     remove({ dir: arg ?? ".", shared: values.shared, codex: values.codex });
   } else if (command === "doctor") {
     if (!(await doctor({ dir: arg ?? ".", port: givenPort == null ? undefined : port }))) process.exitCode = 1;
+  } else if (command === "report") {
+    const days = number("days", [(n) => n >= 1 && n <= 30 && Number.isInteger(n), "a whole number from 1 to 30"]) ?? 14; // events are kept for 30 days
+    hideSqliteWarning();
+    const { report } = await import("./report.js");
+    if (!report({ dbPath, dir: arg ?? ".", project: values.project, days })) process.exitCode = 1;
   } else if (command === "cost" && arg === "on") {
     costOn(port);
   } else if (command === "cost" && arg === "off") {

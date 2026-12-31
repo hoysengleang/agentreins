@@ -157,6 +157,14 @@ export function startServer(opts: ServerOptions) {
       if (!problem) sendJson(res, 200, { ok: true });
       return problem;
     }
+    if (path === "/api/mark") {
+      const { id, mark } = body;
+      if (!Number.isSafeInteger(id) || (mark !== "right" && mark !== "wrong" && mark !== null)) return wrong(400, "mark must be right, wrong or null");
+      if (!store.markBrake(id, mark)) return wrong(404, "unknown brake");
+      pages.send({ kind: "mark" });
+      sendJson(res, 200, { ok: true });
+      return null;
+    }
     if (path === "/api/agents") {
       if (!project) return wrong(400, "missing project");
       const result = hireAgent(store.projectDir(project), body);

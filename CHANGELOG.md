@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8 (not released yet)
+
+- **Say whether a brake was right.** The new Brakes tab lists every time a limit, a budget or the loop brake stepped in, with Right and Wrong buttons. Advice, a question and a refusal over the same thing are one brake, so you answer once. Click again to take it back. Brakes from before this version aren't in the list.
+- **New: `npx agentreins-office report`.** One project's last 14 days (`--days`, up to 30) in a few lines: sessions, work, cost, brakes right or wrong, and the agents you stopped by hand. It only reads the history, with the office open or closed.
+- **`cargo add`, `remove`, `update`, `fmt`, `fix`, `clippy --fix` and `rustfmt` count as edits** for the loop brake, so testing after each one is no longer a loop. `--check` and `--dry-run` don't count, and neither does the same command again and again.
+
 ## 0.1.7 (2026-12-31)
 
 - **New: `npx agentreins-office doctor`.** Checks a project from hook to office: `curl`, hooks, ports, the office itself, a test event, costs. Each problem comes with the command that repairs it. Hooks stay silent when the office is closed, so until now nothing told you that nobody was watching.

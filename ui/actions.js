@@ -42,8 +42,9 @@ const ACTIONS = {
   limitsEdit: (el) => { state.limitsFor = el.dataset.for; renderTeams(); renderCard(); document.querySelector("[data-form=limits] input")?.focus(); },
   limitsCancel: () => { state.limitsFor = null; renderTeams(); renderCard(); },
   budgetClear: (el) => { state.budgetFor = null; act(el, "/api/budget", { session_id: el.dataset.session, usd: null }); },
+  mark: (el) => act(el, "/api/mark", { id: Number(el.dataset.id), mark: el.getAttribute("aria-pressed") === "true" ? null : el.dataset.mark }),
   tab: (el) => { setTab("tab", ["teams", "staff"], el.dataset.tab); },
-  view: (el) => { state.view = el.dataset.view; setTab("view", ["timeline", "log"], state.view); $("dock").classList.remove("folded"); fold(false); $("logFind").hidden = state.view !== "log"; $("keys").hidden = $("range").hidden = state.view === "log"; renderAll(); },
+  view: (el) => { state.view = el.dataset.view; setTab("view", ["timeline", "log", "brakes"], state.view); $("dock").classList.remove("folded"); fold(false); $("logFind").hidden = state.view !== "log"; $("keys").hidden = $("range").hidden = state.view !== "timeline"; renderAll(); },
   fold: () => fold(!$("dock").classList.contains("folded")),
   theme: () => { const t = document.documentElement.dataset.theme === "night" ? "day" : "night"; save("theme", t); setTheme(t); },
   notify: async () => {

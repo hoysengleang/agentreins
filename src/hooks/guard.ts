@@ -87,6 +87,8 @@ const WRITING = /^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/;
 const SHELL = /^(Bash|PowerShell)$/;
 /** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. */
 const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+)*-i|\b(tee|mv|cp|rm|patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
+/** The same for Rust: `cargo add` and `cargo fmt` change files without a redirect. The bounds keep a huge command quick. */
+const WRITING_CARGO = /\b(?:cargo\s+(?:[+-]\S+\s+){0,3}(?:add|remove|rm|update|fix|fmt|clippy\b(?=[^\n;&|]{0,200}--fix\b))|rustfmt)\b(?![^\n;&|]{0,200}--(?:check|dry-run)\b)/;
 const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
 /** How many recent calls are looked at, per repeat allowed. Three finds loops of up to three different calls. */
 const WINDOW = 3;
@@ -141,9 +143,12 @@ export function coreCommand(command: string, cwd = ""): string {
   return `${dir}\0${what}`;
 }
 
+/** An agent's latest calls, and the brake that stepped in over one of them: its id in the history, and that call. */
+type Recent = { calls: string[]; brake?: { id: number; call: string } };
+
 /** Counts repeated calls per agent. Kept in memory, as short hashes. */
 export class LoopWatch {
-  private recent = new Map<string, string[]>();
+  private recent = new Map<string, Recent>();
   /** `max` is how many times the same call may be made before someone steps in. 0 turns this off. */
   constructor(readonly max: number) {}
 
@@ -156,18 +161,34 @@ export class LoopWatch {
     if (!this.max || !tool || POLLING.test(tool)) return 0;
     const command = SHELL.test(tool) && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
     const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : stableJson(input))).digest("base64").slice(0, 12);
-    const list = this.recent.get(agent) ?? [];
+    let mine = this.recent.get(agent) ?? { calls: [] };
     this.recent.delete(agent); // re-added below, so the map stays ordered by last use
-    const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command.replace(QUOTED, "")));
-    if (writes && !list.includes(key)) { // a new edit is progress
-      list.length = 0;
+    const bare = command?.replace(QUOTED, "");
+    const writes = WRITING.test(tool) || (bare != null && (WRITING_COMMAND.test(bare) || WRITING_CARGO.test(bare)));
+    if (writes && !mine.calls.includes(key)) { // a new edit is progress
+      mine = { calls: [] };
       if (lead) this.recent.delete(lead);
     }
-    list.push(key);
-    if (list.length > this.max * WINDOW) list.shift();
-    this.recent.set(agent, list);
+    mine.calls.push(key);
+    if (mine.calls.length > this.max * WINDOW) mine.calls.shift();
+    this.recent.set(agent, mine);
     if (this.recent.size > MAX_AGENTS) this.recent.delete(this.recent.keys().next().value!);
-    return list.filter((k) => k === key).length;
+    return mine.calls.filter((k) => k === key).length;
+  }
+
+  /**
+   * The brake this agent is still up against: it has made no progress since, and that call is still among its latest.
+   * So advice, a question and a refusal over the same circle are one brake, also when two calls take turns in it.
+   */
+  brake(agent: string): number | undefined {
+    const mine = this.recent.get(agent);
+    return mine?.brake && mine.calls.slice(0, -1).includes(mine.brake.call) ? mine.brake.id : undefined;
+  }
+
+  /** Remember which brake stepped in over the call this agent made last. */
+  setBrake(agent: string, id: number): void {
+    const mine = this.recent.get(agent);
+    if (mine) mine.brake = { id, call: mine.calls.at(-1)! };
   }
 
   /** Start counting afresh for one agent, or for everyone whose key starts with `prefix`. */
