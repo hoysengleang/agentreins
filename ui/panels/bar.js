@@ -9,10 +9,12 @@ export function renderBar() {
     p.project,
     p.waiting_agents ? h("span", { class: "n warn" }, p.waiting_agents === 1 ? "1 needs you" : `${p.waiting_agents} need you`)
       : p.running_agents ? h("span", { class: "n", title: "Agents working" }, p.running_agents) : null)) : null);
+  render($("modes"), [["office", "Office"], ["board", "Board"]].map(([mode, text]) => h("button", { type: "button", "data-act": "mode", "data-mode": mode, "aria-pressed": String(state.mode === mode), title: `${text} (press B to switch)` }, icon(mode), h("span", {}, text))));
+  $("modes").dataset.on = state.mode;
   const live = (state.detail?.sessions ?? []).filter((s) => !s.ended), agents = live.flatMap((s) => s.agents);
   const working = agents.filter((a) => a.status === "running").length, teams = state.detail?.sessions ?? [];
   const spend = teams.reduce((n, s) => n + (s.cost_usd || 0), 0), estimated = teams.some((s) => s.estimated && s.cost_usd);
-  render($("sum"), state.detail ? [h("span", {}, h("b", {}, working), " working"), spend > 0 ? h("span", { title: "Spent by the teams listed here" + (estimated ? ". Codex dollars are estimates." : "") }, h("b", {}, spent(spend, estimated)), " spent") : null] : null);
+  render($("sum"), state.detail ? [h("span", {}, h("b", {}, working), " working"), spend > 0 ? h("span", { title: "Spent by the teams listed here" + (estimated ? ". Codex's part is an estimate." : "") }, h("b", {}, spent(spend, estimated)), " spent") : null] : null);
   const night = document.documentElement.dataset.theme === "night";
   render($("themeBtn"), icon(night ? "sun" : "moon"));
   $("themeBtn").setAttribute("aria-label", night ? "Switch to day" : "Switch to night");

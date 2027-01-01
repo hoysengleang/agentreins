@@ -23,6 +23,10 @@ const PATHS = {
   moon: '<path d="M13 9.6A5.4 5.4 0 016.4 3a5.4 5.4 0 106.6 6.6z"/>',
   warn: '<path d="M8 2.6l6 10.6H2z"/><path d="M8 6.8v3M8 11.6v.1"/>',
   down: '<path d="M4 6.5l4 4 4-4"/>',
+  office: '<path d="M8 2.2l5.8 3.3v5L8 13.8l-5.8-3.3v-5z"/><path d="M2.4 5.6L8 8.8l5.6-3.2M8 8.8v4.8"/>',
+  board: '<rect x="2" y="2.8" width="3.4" height="10.4" rx="1"/><rect x="6.8" y="2.8" width="3.4" height="6.6" rx="1"/><rect x="11.6" y="2.8" width="2.4" height="8.6" rx="1"/>',
+  plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>',
+  check: '<path d="M3.5 8.6l3 3 6-6.6"/>',
   copy: '<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.2"/><path d="M10.5 5.5V3.8A.8.8 0 009.7 3H3.8a.8.8 0 00-.8.8v5.9a.8.8 0 00.8.8h1.7"/>',
 };
 /** A 16px line icon. The markup is fixed text from the table above. */
@@ -35,6 +39,7 @@ export function icon(name) {
 /**
  * Make `box` show `kids`, changing only what differs. The page redraws whenever an agent does something,
  * and this keeps focus, typed text and open sections as you left them. Give list items a data-key.
+ * One with data-same stands for "what this key showed before": the old element stays, untouched.
  */
 export function render(box, ...kids) {
   const next = document.createElement("div");
@@ -57,6 +62,7 @@ function patchChildren(from, to) {
 }
 
 function patch(from, to) {
+  if (to.dataset?.same != null) return;
   if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
   if (from.nodeType === Node.TEXT_NODE) { if (from.data !== to.data) from.data = to.data; return; }
   if (from.nodeType !== Node.ELEMENT_NODE) return;

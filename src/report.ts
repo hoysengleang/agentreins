@@ -15,6 +15,8 @@ export type Report = {
   usd: number;
   /** Codex dollars, worked out from tokens. */
   estimated: number;
+  /** Claude Code's sessions: the one tool whose costs have to be switched on. Very old histories have no source, and only knew Claude Code. */
+  claude: number;
   brakes: BrakeRow[];
   /** Agents the user stopped, and how many of those no brake had stepped in for. */
   stopped: number; unwarned: number;
@@ -38,14 +40,14 @@ export function read(dbPath: string, project: string, days: number): Report {
   return open(dbPath, (db) => {
     const since = Date.now() / 1000 - days * 86_400;
     const one = (sql: string, ...more: string[]) => db.prepare(sql).get(project, since, ...more) as Record<string, number | null>;
-    const s = one(`SELECT COUNT(*) AS n, SUM(CASE WHEN source IS 'codex' THEN 0 ELSE cost_usd END) AS usd, SUM(CASE WHEN source IS 'codex' THEN cost_usd ELSE 0 END) AS estimated
+    const s = one(`SELECT COUNT(*) AS n, SUM(CASE WHEN source IS 'codex' THEN 0 ELSE cost_usd END) AS usd, SUM(CASE WHEN source IS 'codex' THEN cost_usd ELSE 0 END) AS estimated, SUM(COALESCE(source, 'claude-code') = 'claude-code') AS claude
       FROM sessions WHERE project = ? AND last_seen >= ?`);
     const a = one(`SELECT SUM(a.agent_id != 'main') AS subagents, SUM(a.tool_calls) AS calls, SUM(MAX(0, COALESCE(a.idle_since, a.last_seen) - a.started - a.idle_s)) AS seconds
       FROM agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.project = ? AND s.last_seen >= ?`);
     const byHand = one(`SELECT COUNT(*) AS n, SUM(NOT EXISTS (SELECT 1 FROM brakes b WHERE b.session_id = x.session_id AND b.agent_id = x.agent_id AND b.ts <= x.ts)) AS unwarned
       FROM (SELECT session_id, agent_id, MIN(ts) AS ts FROM events WHERE project = ? AND ts >= ? AND decision = 'stop' AND reason = ? GROUP BY session_id, agent_id) x`, STOPPED);
     return {
-      sessions: s.n ?? 0, usd: s.usd ?? 0, estimated: s.estimated ?? 0,
+      sessions: s.n ?? 0, usd: s.usd ?? 0, estimated: s.estimated ?? 0, claude: s.claude ?? 0,
       subagents: a.subagents ?? 0, calls: a.calls ?? 0, seconds: a.seconds ?? 0,
       brakes: db.prepare(`${BRAKES} AND b.ts >= ? ORDER BY b.id DESC`).all(project, since) as BrakeRow[],
       stopped: byHand.n ?? 0, unwarned: byHand.unwarned ?? 0,
@@ -103,7 +105,7 @@ export function report(opts: { dbPath: string; dir: string; project?: string; da
     const dollars = [r.usd ? usd(r.usd) : "", r.estimated ? `~${usd(r.estimated)} for Codex (an estimate)` : ""].filter(Boolean).join(", and ");
     rows([
       ["Work", [count(r.sessions, "session"), count(r.subagents, "sub-agent"), count(r.calls, "tool call"), `${lasted(r.seconds)} of work`].join(", ")],
-      ["Cost", dollars || `None recorded. To track Claude Code: ${cmd(`${RUN} cost on`)}`],
+      ["Cost", dollars || (r.claude ? `None recorded. To track Claude Code: ${cmd(`${RUN} cost on`)}` : "None recorded")],
       ...KINDS.map(([kind, words]) => [words, r.brakes.filter((b) => b.kind === kind)] as const).filter(([, found]) => found.length).map(([words, found]): [string, string] => [words, marks(found)]),
       ...(r.brakes.length ? [] : [["Brakes", "None stepped in"] as [string, string]]),
       ["By hand", r.stopped ? `You stopped ${count(r.stopped, "agent")}${r.unwarned ? `, ${r.unwarned} of them before any brake stepped in` : ""}` : "You stopped nobody"],

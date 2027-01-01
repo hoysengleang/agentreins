@@ -1,20 +1,21 @@
-// What an empty office shows: how to connect a project.
+// What an empty office shows: how to get the first agents in, or that everyone has gone home.
 import { h, render, $ } from "../lib/dom.js";
 import { state } from "../state.js";
 import { demo } from "../api.js";
 import { office } from "../stage.js";
-import { PORT, command } from "./parts.js";
+import { connectList, host } from "./connect.js";
 
 export function renderWelcome() {
   const box = $("welcome"), empty = !state.replay && state.detail && !office.visibleSessions().length;
   box.hidden = !(empty || (!state.project && !demo));
   if (box.hidden) return;
   if (state.project) {
-    render(box, h("h1", {}, "Everyone's gone home"), h("p", {}, `Start Claude Code or Codex in ${state.project} and the team will walk in.`));
+    render(box, h("div", { class: "sheet" }, h("h1", {}, "Everyone's gone home"), h("p", {}, `Start an agent in ${state.project} and the team will walk in.`),
+      h("p", { class: "welcome-foot" }, h("button", { type: "button", class: "btn", "data-act": "connect" }, "Connect an agent"))));
     return;
   }
-  render(box, h("h1", {}, "Your office is open"),
-    h("p", {}, "Connect a project, then use Claude Code there as usual. Its agents will walk in."),
-    h("ol", {}, h("li", {}, "In your project folder", command("npx agentreins-office init" + PORT)), h("li", {}, "Start Claude Code", command("claude")), h("li", {}, "Optional: show tokens and cost", command("npx agentreins-office cost on" + PORT))),
-    h("p", { class: "welcome-foot" }, h("a", { class: "btn", href: "/?demo" }, "Look around a demo office")));
+  render(box, host(), h("div", { class: "sheet" }, h("h1", {}, "Your office is open"),
+    h("p", {}, "Connect the agents you use, then work with them as usual. They walk in by themselves."),
+    connectList(),
+    h("p", { class: "welcome-foot" }, h("span", { class: "listening" }, "Waiting for the first one"), h("a", { class: "btn link", href: "/?demo" }, "Look around a demo office"))));
 }

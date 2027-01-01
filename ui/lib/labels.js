@@ -1,10 +1,12 @@
 // The words and numbers shown on the page. No DOM in here, so tests can import it.
 
-const ROLE = { "general-purpose": "General", Explore: "Explore", Plan: "Planner", "statusline-setup": "Setup", "claude-code-guide": "Guide" };
+/** The sub-agents that come with the tools. They spell the same few in many ways: general-purpose, generalPurpose, general. */
+const ROLE = { generalpurpose: "General", general: "General", generalist: "General", explore: "Explore", explorer: "Explore", plan: "Planner", worker: "Worker", default: "Helper", statuslinesetup: "Setup", claudecodeguide: "Guide" };
 
 export function roleName(a) {
   if (a.agent_id === "main") return "Lead";
-  return ROLE[a.agent_type] ?? (a.agent_type || "Helper");
+  const role = String(a.agent_type ?? "").toLowerCase().replace(/[-_ ]/g, "");
+  return Object.hasOwn(ROLE, role) ? ROLE[role] : a.agent_type || "Helper";
 }
 
 const NAMES = [
@@ -40,7 +42,7 @@ export const teamTitle = (s) => s.task || `Team ${s.session_id.slice(0, 4)}`;
 
 /** Dollars with enough decimals that small amounts don't show as $0.00. */
 export const money = (n) => (n ? "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4) : "$0");
-/** The same, with a ~ when the dollars are an estimate (Codex). */
+/** The same, with a ~ when the dollars are an estimate: worked out from tokens, because the agent doesn't say. */
 export const spent = (n, estimated) => (n && estimated ? "~" : "") + money(n);
 export const tokens = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
 export const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour12: false });
@@ -65,16 +67,22 @@ export const limitTone = (share) => (share >= 1 ? "over" : share >= 0.8 ? "near"
 /** Every token an agent used, cached ones included. */
 export const allTokens = (a) => (a.input_tokens || 0) + (a.output_tokens || 0) + (a.cache_read_tokens || 0) + (a.cache_creation_tokens || 0);
 /**
- * What an agent has spent, for its desk: whole cents, because space is tight. Tokens instead when a Codex model has no
- * known price. Null when nothing is known (cost tracking off, replay).
+ * What an agent has spent, for its desk: whole cents, because space is tight. Tokens instead when they have no known
+ * price, as with a model on your own computer. Null when nothing is known (cost tracking off, replay).
  */
 export function deskSpend(a) {
-  if (!a?.cost_usd) return a?.estimated && allTokens(a) ? { text: tokens(allTokens(a)) + " tokens", tone: "ok" } : null;
+  if (!a?.cost_usd) return a && allTokens(a) ? { text: tokens(allTokens(a)) + " tokens", tone: "ok" } : null;
   const limit = a.limits?.usd;
   return { text: a.cost_usd >= 0.01 ? (a.estimated ? "~$" : "$") + a.cost_usd.toFixed(2) : a.estimated ? spent(a.cost_usd, true) : "<$0.01", tone: limit ? limitTone(a.cost_usd / limit) : "ok" };
 }
 
 export const STATUS = { running: "Working", quiet: "No news", waiting: "Needs you", idle: "On a break", done: "Finished", stopped: "Stopped" };
+
+/** Codex's other tools for its sub-agents. All they say is an id. */
+const ITS_TEAM = {
+  wait_agent: "Waiting for its sub-agents", list_agents: "Checking on its sub-agents", close_agent: "Closing a sub-agent",
+  resume_agent: "Calling a sub-agent back", interrupt_agent: "Interrupting a sub-agent",
+};
 
 /** The kind of work a tool does. */
 export function kindOfTool(t) {
@@ -84,7 +92,7 @@ export function kindOfTool(t) {
   if (/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/.test(t)) return "write";
   if (/^(Grep|Glob|LS|ToolSearch)$/.test(t)) return "search";
   if (/^(WebFetch|WebSearch)$/.test(t)) return "web";
-  if (/^(Agent|Task|SendMessage|spawn_agent|send_input)$/.test(t)) return "delegate";
+  if (/^(Agent|Task|SendMessage|spawn_agent|send_input|send_message|followup_task)$/.test(t) || Object.hasOwn(ITS_TEAM, t)) return "delegate";
   if (/^(TodoWrite|TaskCreate|TaskUpdate|ExitPlanMode|EnterPlanMode|update_plan)$/.test(t)) return "plan";
   return "tool";
 }
@@ -112,7 +120,7 @@ export function doing(a, now) {
     case "write": return "Editing " + basename(s);
     case "search": return "Searching " + s;
     case "web": return "Browsing " + s.replace(/^https?:\/\//, "");
-    case "delegate": return "Handing off: " + s;
+    case "delegate": return ITS_TEAM[a.last_tool] ?? "Handing off: " + s;
     case "plan": return "Planning";
     case "wait": return (a.last_type === "loop" ? "Going in circles: " : "Needs your OK: ") + [a.last_tool, s].filter(Boolean).join(" ");
     case "stop": return "Stopped";

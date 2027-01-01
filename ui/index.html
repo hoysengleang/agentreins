@@ -8,6 +8,7 @@
 <link rel="icon" id="favicon" href="data:,">
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/board/board.css">
 </head>
 <body>
 <header class="bar">
@@ -16,8 +17,10 @@
     <span>agentreins</span>
   </div>
   <nav class="floors" id="floors" aria-label="Projects"></nav>
+  <div class="switch" id="modes" role="group" aria-label="How to show the agents"></div>
   <p class="sum" id="sum"></p>
   <div class="tools">
+    <button class="btn connect" id="connectBtn" type="button" data-act="connect" aria-label="Connect an agent" title="Connect an agent (press C)"></button>
     <span id="conn" class="conn" role="status">Connecting</span>
     <button class="tool" id="notifyBtn" type="button" data-act="notify"></button>
     <button class="tool" id="themeBtn" type="button" data-act="theme"></button>
@@ -27,6 +30,11 @@
 <main class="desk" id="desk">
   <section class="stage" id="stage" aria-label="Office">
     <canvas id="office" role="img" aria-label="Isometric office with each agent at work. The Teams list has the same information as text; pick an agent there to read what it spent."></canvas>
+    <div class="board" id="board" hidden>
+      <div class="board-head" id="boardHead"></div>
+      <div class="lanes"><svg class="lines" id="lines" aria-hidden="true"></svg><div class="columns" id="columns"></div></div>
+      <div class="fly" id="fly" aria-hidden="true" inert></div>
+    </div>
     <div class="banner" id="banner" role="status" hidden></div>
     <div class="welcome" id="welcome" hidden></div>
     <div class="view-tools" role="group" aria-label="Office view">
@@ -40,6 +48,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" id="tabTeams" type="button" data-act="tab" data-tab="teams" aria-controls="teams" aria-selected="true">Teams</button>
       <button role="tab" id="tabStaff" type="button" data-act="tab" data-tab="staff" aria-controls="staff" aria-selected="false">Staff</button>
+      <button class="tool" id="hideTeams" type="button" data-act="teamsPanel" aria-label="Hide teams and staff"></button>
     </div>
     <div class="scroll" id="teams" role="tabpanel" aria-labelledby="tabTeams"></div>
     <div class="scroll" id="staff" role="tabpanel" aria-labelledby="tabStaff" hidden></div>
@@ -89,6 +98,7 @@
   </div>
 </section>
 
+<dialog class="connect-box" id="connect" aria-labelledby="connectTitle"></dialog>
 <div class="tip" id="tip" hidden></div>
 <div class="toast" id="toast" role="alert" hidden></div>
 

@@ -1,121 +1,90 @@
-// Connects a project: adds agentreins hooks to the coding tool's own settings file, and takes them out again.
+// The commands `init` and `remove`: connect a project's agent tools to the office, or disconnect them, and say what was done.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { CLAUDE_HOOK_EVENTS, CODEX_HOOK_EVENTS } from "../events/normalize.js";
-import { bold, cmd, dim, portFlag, rows, RUN } from "../term.js";
-import { writeJsonAtomic } from "./files.js";
+import { homedir } from "node:os";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { TOOLS, toolOf, type Tool } from "../tools.js";
+import { bold, cmd, dim, GUIDE, list, portFlag, rows, RUN, yellow } from "../term.js";
+import { connect, disconnect, isHere, look, onPath, type Done } from "./connect.js";
 
 export type InitOptions = {
   dir: string; port: number; project?: string;
-  /** Claude Code only: use settings.json, which is committed and affects teammates. */
+  /** Use the settings files that are committed and affect teammates, for the tools that have one. */
   shared: boolean;
   codex?: boolean;
+  /** Which tools: their ids or commands. Without any, `init` takes every one on this computer. */
+  agents?: string[];
+  home?: string;
 };
 
-/** What differs between the tools. Both keep hooks as { hooks: { Event: [{ hooks: [handler] }] } }. */
-export const TOOLS = {
-  claude: { name: "Claude Code", command: "claude", events: CLAUDE_HOOK_EVENTS, file: (shared: boolean) => join(".claude", shared ? "settings.json" : "settings.local.json") },
-  codex: { name: "Codex", command: "codex", events: CODEX_HOOK_EVENTS, file: () => join(".codex", "hooks.json") },
-};
-
-const LOCAL = /\bhttp:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/hooks\/(claude|codex)\b/;
-export const isOurs = (h: any) => LOCAL.test(String(h?.type === "http" ? h.url : h?.type === "command" ? h.command : "")); // "http" up to 0.1.0
-
-/**
- * The hook itself: pass the event on, and print the answer. Claude Code can also send events over HTTP without curl, but
- * then it shows an error under every tool call while the office is closed. This stays silent, and takes about 5 ms.
- * -q and --noproxy keep the user's curl settings and proxy out of it; "|| exit 0" works in sh and in Windows' cmd.
- */
-export const handler = (url: string, timeout: number) => ({
-  type: "command", command: `curl -q -sf --noproxy "*" -m ${Math.max(1, timeout - 1)} --data-binary @- "${url}" || exit 0`, timeout,
-});
-
-/** Seconds the tool waits for an answer. Questions may wait for you in the office (up to 110 s). */
-export const timeoutFor = (event: string) => (event === "PermissionRequest" || event === "PreToolUse" ? 120 : event === "SessionEnd" ? 3 : 10);
-
-export function readSettings(file: string): any {
-  if (!existsSync(file)) return {};
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    throw new Error(`${file} is not valid JSON. Fix it first; agentreins won't overwrite it.`);
-  }
+/** The tools people named, also as `claude,codex`. Null if they named none. */
+function named({ agents, codex }: Pick<InitOptions, "agents" | "codex">): Tool[] | null {
+  const words = [...(codex ? ["codex"] : []), ...(agents ?? [])].flatMap((w) => w.toLowerCase().split(",")).map((w) => w.trim()).filter(Boolean);
+  if (!words.length) return null;
+  return [...new Set(words.map((word) => {
+    const tool = toolOf(word);
+    if (!tool) throw new Error(`"${word}" isn't in the list: ${TOOLS.map((t) => t.command).join(", ")}.\nAny other agent: ${RUN} run -- <its command>`);
+    return tool;
+  }))];
 }
 
-/** Add agentreins hooks to a project. Leaves every other setting and hook alone. */
+/** A path as short as people would type it. */
+function short(file: string, dir: string, home = homedir()): string {
+  const inside = relative(dir, file);
+  return !inside.startsWith("..") ? inside : file.startsWith(home + sep) ? join("~", relative(home, file)) : file;
+}
+
+/** Add agentreins to a project, for the tools you name or for every one that's here. Leaves every other setting and hook alone. */
 export function init(opts: InitOptions): void {
-  const tool = opts.codex ? TOOLS.codex : TOOLS.claude;
-  const dir = resolve(opts.dir);
-  const file = join(dir, tool.file(opts.shared));
-  const settings = readSettings(file);
-  const project = opts.project ?? basename(dir);
-  const url = `http://127.0.0.1:${opts.port}/hooks/${opts.codex ? "codex" : "claude"}?project=${encodeURIComponent(project)}`;
-
-  settings.hooks ??= {};
-  let added = 0, updated = 0;
-  for (const event of tool.events) {
-    const want = handler(url, timeoutFor(event));
-    const groups: any[] = (settings.hooks[event] ??= []);
-    const ours = groups.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks.filter(isOurs) : []));
-    for (const h of ours) if (JSON.stringify(h) !== JSON.stringify(want)) {
-      for (const k of Object.keys(h)) delete h[k];
-      Object.assign(h, want);
-      updated++;
-    }
-    if (!ours.length) { groups.push({ hooks: [want] }); added++; }
+  const dir = resolve(opts.dir), asked = named(opts), here = asked ? [] : TOOLS.filter((t) => isHere(t, opts.home)), done: [Tool, Done][] = [], failed: string[] = [];
+  const project = opts.project ?? basename(dir), flag = portFlag(opts.port), everywhere = here.filter((t) => t.plugin?.home); // these change all your projects at once, so they have to be asked for
+  const tools = asked ?? here.filter((t) => !everywhere.includes(t)), more = everywhere.map((t) => `${t.name} is on this computer too. That one works for all your projects at once: ${cmd(`${RUN} init --agent ${t.command}${flag}`)}`);
+  if (!tools.length) throw new Error("found no agent it knows by name on this computer, so nothing is connected yet.\n\n" + [
+    ...more, `Connect one anyway: ${cmd(`${RUN} init --agent ${TOOLS[0].command}${flag}`)}   (or ${list(TOOLS.slice(1).map((t) => t.command), "or")})`,
+    `Any other agent, local or paid: ${cmd(`${RUN} run -- <its command>`)}`, `Your own: ${GUIDE}`].map((line) => `  ${line}`).join("\n"));
+  for (const tool of tools) {
+    try { done.push([tool, connect(tool, opts)]); } catch (err) { failed.push((err as Error).message); }
   }
+  const hooks = done.filter(([tool]) => tool.hooks);
+  if (hooks.length && spawnSync("curl", ["--version"]).error) console.warn(`agentreins needs curl to hear from ${list(hooks.map(([t]) => t.name))}, and it isn't installed. Install it, then start your agents again.`);
 
-  if (spawnSync("curl", ["--version"]).error) console.warn(`agentreins needs curl to hear from ${tool.name}, and it isn't installed. Install it, then start ${tool.name} again.`);
-  if (!added && !updated) {
-    console.log(`${project} is already connected (${file})`);
-    return;
+  if (done.length && done.every(([, d]) => !d.added && !d.updated)) {
+    console.log(`${project} is already connected to ${list(done.map(([t]) => t.name))}`);
+  } else if (done.length) {
+    const only = done.length === 1 ? done[0][0] : null, untried = done.filter(([t]) => !t.tried), claude = done.some(([t]) => t.id === "claude-code"), names = list(done.map(([t]) => t.name));
+    const first = done.flatMap(([{ then }]) => (then?.run ? [`${cmd(then.run)}  ${then.say}`] : [])), later = done.flatMap(([{ then }]) => (then && !then.run ? [then.say] : []));
+    console.log(`\n  ${bold(done.every(([t]) => t.plugin?.home) ? `${names} is connected, for all your projects` : `${project} is connected to ${names}`)}\n`);
+    rows(done.map(([tool, { files, added, updated }]) => [tool.name, `${short(files[files.length - 1], dir, opts.home)}  ${dim(added ? "added" : updated ? "updated" : "nothing to change")}`]));
+    console.log(`\n  ${bold("Next")}\n`);
+    rows([
+      `${cmd(`${RUN}${flag}`)}  opens the office; leave it running`,
+      ...first,
+      `${list(done.map(([t]) => (onPath(t.command) ? cmd(t.command) : t.name)), "or")}  start ${only ? "it" : "them"} again in this project to pick up the change`,
+      ...later,
+      ...(claude ? [`${cmd(`${RUN} cost on${flag}`)}  optional, shows Claude Code's tokens and cost`] : []),
+    ].map((text, i): [string, string] => [String(i + 1), text]));
+    for (const line of more) console.log(`\n  ${line}`);
+    if (untried.length) console.log(`\n  ${yellow("New")}  The part for ${list(untried.map(([t]) => t.name))} follows ${untried.length === 1 ? "its" : "their"} docs and wasn't tried with the real tool yet.`);
+    console.log(`\n  ${dim(`If the office is closed, ${only ? only.name + " carries" : "your agents carry"} on as normal.`)}`);
+    console.log(`  ${dim(`Another agent, or your own: ${RUN} run -- <its command>`)}`);
+    console.log(`  ${dim(`Check that it works: ${RUN} doctor`)}`);
+    console.log(`  ${dim(`Undo: ${RUN} remove${opts.shared ? " --shared" : ""}${done.some(([t]) => t.plugin?.home) ? ` --agent ${done.map(([t]) => t.command).join(",")}` : ""}`)}\n`);
   }
-  writeJsonAtomic(file, settings);
-
-  const flag = portFlag(opts.port);
-  console.log(`\n  ${bold(`${project} is connected to ${tool.name}`)}\n`);
-  rows([
-    ["Hooks", [added ? `${added} added` : "", updated ? `${updated} updated` : ""].filter(Boolean).join(", ")],
-    ["File", file],
-    ["Sends to", `http://127.0.0.1:${opts.port} (this computer only)`],
-  ]);
-  console.log(`\n  ${bold("Next")}\n`);
-  rows([
-    ["1", `${cmd(`${RUN}${flag}`)}  opens the office; leave it running`],
-    ["2", `${cmd(tool.command)}  start it again in this project to pick up the hooks`],
-    ["3", opts.codex ? `${cmd("/hooks")}  in Codex: look at the new hooks and trust them, or they won't run` : `${cmd(`${RUN} cost on${flag}`)}  optional, shows tokens and cost`],
-  ]);
-  console.log(`\n  ${dim(`If the office is closed, ${tool.name} carries on as normal.`)}`);
-  console.log(`  ${dim(`Check that it works: ${RUN} doctor`)}`);
-  console.log(`  ${dim(`Undo: ${RUN} remove${opts.codex ? " --codex" : opts.shared ? " --shared" : ""}`)}\n`);
+  if (failed.length) throw new Error(failed.join("\n"));
 }
 
-/** Remove only the hooks agentreins added. */
-export function remove(opts: Pick<InitOptions, "dir" | "shared" | "codex">): void {
-  const tool = opts.codex ? TOOLS.codex : TOOLS.claude;
-  const file = join(resolve(opts.dir), tool.file(opts.shared));
-  if (!existsSync(file)) {
-    console.log(`No ${file}; nothing to remove.`);
-    return;
+/** Take out only what agentreins added: for every tool in this project, or for the ones you name. */
+export function remove(opts: Pick<InitOptions, "dir" | "shared" | "codex" | "agents" | "home">): void {
+  const dir = resolve(opts.dir), tools = named(opts) ?? TOOLS.filter((t) => !t.plugin?.home && (!opts.shared || t.hooks?.shared)), failed: string[] = [];
+  const gone: [string, string][] = [];
+  for (const tool of tools) {
+    try { gone.push(...disconnect(tool, opts).slice(-1).map((file): [string, string] => [tool.name, short(file, dir, opts.home)])); } catch (err) { failed.push((err as Error).message); }
   }
-  const settings = readSettings(file);
-  let removed = 0;
-  for (const event of Object.keys(settings.hooks ?? {})) {
-    const groups: any[] = settings.hooks[event];
-    if (!Array.isArray(groups)) continue;
-    const kept = groups
-      .map((g) => {
-        if (!Array.isArray(g?.hooks)) return g;
-        const hooks = g.hooks.filter((h: any) => !isOurs(h));
-        removed += g.hooks.length - hooks.length;
-        return { ...g, hooks };
-      })
-      .filter((g) => !Array.isArray(g?.hooks) || g.hooks.length > 0);
-    if (kept.length > 0) settings.hooks[event] = kept;
-    else delete settings.hooks[event];
+  const everywhere = gone.length && gone.every(([name]) => TOOLS.some((t) => t.name === name && t.plugin?.home));
+  if (gone.length) { console.log(`\n  ${bold(`Removed agentreins from ${everywhere ? `${list(gone.map(([name]) => name))}, for all your projects` : basename(dir)}`)}\n`); rows(gone); console.log(); }
+  else if (!failed.length) console.log(`Nothing of agentreins found in ${dir}`);
+  for (const tool of TOOLS.filter((t) => t.plugin?.home || t.hooks?.shared)) {
+    const [left] = look(tool, opts);
+    if (left) console.log(`  ${tool.name} is still connected${tool.plugin?.home ? ", for all your projects" : ""}: ${short(left.file, dir, opts.home)}\n  Take that out too: ${cmd(`${RUN} remove ${tool.plugin?.home ? `--agent ${tool.command}` : "--shared"}`)}\n`);
   }
-  if (settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
-  if (removed) writeJsonAtomic(file, settings);
-  console.log(removed > 0 ? `Removed ${removed} agentreins hooks from ${file}` : `No agentreins hooks found in ${file}`);
+  if (failed.length) throw new Error(failed.join("\n"));
 }

@@ -253,3 +253,94 @@ test("long inputs that share their first 4 KB stay apart", () => {
   const w = new LoopWatch(8), a = "x".repeat(5000) + "1", b = "x".repeat(5000) + "2";
   assert.deepEqual([w.count("l", "Read", { file_path: a }), w.count("l", "Read", { file_path: b })], [1, 1], "the 4 KB clip must not make two inputs look the same");
 });
+
+/** What the brake says at each step, for an agent that makes these calls: [tool, input, answer]. */
+function play(steps: [tool: string, input: object, answer?: unknown][], max = 8) { // an Error is a call that failed
+  const w = new LoopWatch(max);
+  return steps.map(([tool, input, answer]) => {
+    const step = loopStep(w.count("a", tool, input), max);
+    if (answer instanceof Error) w.failed("a", tool, input);
+    else w.answered("a", tool, input, answer);
+    return step;
+  });
+}
+const times = <T>(n: number, each: (i: number) => T[]) => Array.from({ length: n }, (_, i) => each(i)).flat();
+const SNAPSHOT = "mcp__playwright__browser_snapshot", CLICK = "mcp__playwright__browser_click", COMPUTER = "mcp__claude-in-chrome__computer";
+
+test("an agent that works outside the files isn't going in circles while something new happens", () => {
+  const fine = (why: string, steps: Parameters<typeof play>[0]) => assert.deepEqual(play(steps).filter(Boolean), [], why);
+  fine("it looks at the page after each click", times(20, (i) => [[CLICK, { ref: "e" + i }, "Clicked"], [SNAPSHOT, {}, "same page"]]));
+  fine("it scrolls down a long page", times(20, (i) => [[COMPUTER, { action: "scroll" }, "Scrolled"], [COMPUTER, { action: "screenshot" }, "picture " + "abcdefghijklmnopqrst"[i]]]));
+  fine("it ticks off a plan while it reads", times(20, (i) => [["Read", { file_path: "f" + i }], ["mcp__app__update_plan", { advance: true }, "ok"]]));
+  fine("its editor is an MCP tool", times(20, (i) => [["mcp__serena__replace_symbol_body", { name: "f", body: "x" + i }, "ok"], ["Bash", { command: "npm test" }]]));
+});
+
+test("but doing the same outside again and again still is", () => {
+  const stopped = (why: string, steps: Parameters<typeof play>[0]) => assert.ok(play(steps).includes("stop"), why);
+  stopped("the same click, and the page stays as it was", times(20, () => [[CLICK, { ref: "e1" }, "Clicked"], [SNAPSHOT, {}, "page"]]));
+  stopped("only the time and an id in the answer change", times(20, (i) => [["mcp__db__query", { sql: "select 1" }, `failed at 10:${10 + i}, request 3f2a9c${10 + i}-aa`]]));
+  stopped("a tool that says nothing back", times(20, () => [["mcp__db__query", { sql: "select 1" }]]));
+  assert.equal(play(times(8, (i) => [["mcp__db__query", { sql: "select 1" }, "a"], ["Bash", { command: "npm test" }], ["Read", { file_path: "f" + i }]])).at(-2), "ask", "news from outside doesn't excuse the same test run");
+});
+
+test("waiting for sub-agents is never a loop, also when Codex glues a name in front", () => {
+  const w = new LoopWatch(8);
+  for (const tool of ["wait_agent", "multi_agent_v1wait_agent", "multi_agent_v1__wait_agent", "list_agents", "multi_agent_v1list_agents", "wait", "mcp__playwright__browser_wait_for"]) {
+    for (let i = 0; i < 12; i++) assert.equal(w.count("a", tool, { ids: ["x"] }), 0, tool);
+  }
+  w.count("a", "multi_agent_v1spawn_agent", { message: "go" });
+  assert.equal(w.count("a", "multi_agent_v1spawn_agent", { message: "go" }), 2, "starting the same one again is");
+});
+
+test("an edit, its undo and the edit again are not progress", () => {
+  const edit = (from: string, to: string): [string, object] => ["Edit", { file_path: "a.ts", old_string: from, new_string: to }], run: [string, object] = ["Bash", { command: "npm test" }];
+  const steps = play(times(12, (i) => [i % 2 ? edit("y", "x") : edit("x", "y"), run]));
+  assert.ok(steps.includes("advise") && steps.includes("stop"));
+  assert.deepEqual(play(times(12, (i) => [edit("x" + i, "y"), run, edit("y", "x" + i), run])).filter(Boolean), [], "trying something else each time is");
+});
+
+test("a longer circle counts when it's exactly the same round", () => {
+  const round = (size: number, n: number) => times(n, () => times(size, (i) => [["Read", { file_path: "f" + i }] as [string, object]]));
+  for (const size of [1, 3, 5, 8, 12]) {
+    const steps = play(round(size, 11));
+    assert.equal(steps.at(-1), "stop", `${size} calls, the 11th time`);
+    assert.ok(steps.slice(0, size * 7).every((s) => !s || s === "advise"), `${size} calls: nobody steps in before the 8th time`);
+  }
+  assert.ok(!play(round(13, 20)).some((s) => s === "stop"), "too long to call it a circle");
+  assert.deepEqual(play(times(30, (i) => times(6, (j) => [["Read", { file_path: `f${i}-${j}` }] as [string, object]]))).filter(Boolean), []);
+});
+
+test("an agent is advised once about a call, until it gets somewhere", () => {
+  const w = new LoopWatch(8), run = (command: string) => { w.count("a", "Bash", { command }); return w.needsAdvice("a"); };
+  assert.deepEqual([run("a"), run("a"), run("b"), run("a")], [true, false, true, false]);
+  run("sed -i s/x/y/ f");
+  assert.equal(run("a"), true);
+  assert.equal(w.needsAdvice("nobody"), false);
+});
+
+test("a call outside that keeps failing is a loop, whatever small things happen in between", () => {
+  const query: [string, object, unknown] = ["mcp__db__query", { sql: "select 1" }, new Error("no connection")];
+  assert.equal(play(times(8, (i) => [query, ["Read", { file_path: "f" + i }]])).at(-2), "ask");
+  assert.deepEqual(play(times(20, (i) => [["mcp__db__query", { sql: "select 1" }, "ok"], ["Read", { file_path: "f" + i }]])).filter(Boolean), [], "one that works isn't");
+  const repaired = play([...times(7, () => [query]), ["Edit", { file_path: "db.ts", new_string: "fixed" }], query]);
+  assert.equal(repaired.at(-1), null, "an edit starts over");
+  assert.deepEqual(play([...times(2, () => [query]), ["mcp__db__query", { sql: "select 1" }, "ok"], ["Read", { file_path: "f" }], ["mcp__db__query", { sql: "select 1" }, "ok"]]).filter(Boolean), [], "it works again");
+});
+
+test("numbers that move are news, the time isn't", () => {
+  const status = (answer: (i: number) => string) => play(times(20, (i) => [["mcp__ci__job", { id: 1 }, answer(i)] as [string, object, unknown]]));
+  assert.deepEqual(status((i) => `building, ${i * 5}% done`).filter(Boolean), []);
+  assert.deepEqual(status((i) => `${i} of 20 files`).filter(Boolean), []);
+  for (const same of [(i: number) => `building for ${i}m ${i * 2}s`, (i: number) => `2027-01-01T10:${10 + i}:07.12Z building`, (i: number) => `building, ${1_800_000_000 + i}`, (i: number) => `building, took ${i * 7} ms`, () => "building"]) {
+    assert.ok(status(same).includes("stop"), same(3));
+  }
+});
+
+test("an editor outside is known by its name, however it's written", () => {
+  for (const tool of ["mcp__fs__write_file", "mcp__fs__fileWrite", "mcp__serena__insert_after_symbol", "mcp__ide__applyEdit", "str_replace_editor", "create_file"]) {
+    assert.deepEqual(play(times(12, (i) => [[tool, { text: "x" + i }, "ok"], ["Bash", { command: "npm test" }]])).filter(Boolean), [], tool);
+  }
+  for (const tool of ["mcp__x__rewrite_history_view", "mcp__x__update_plan", "mcp__x__credits", "mcp__removals__list"]) {
+    assert.ok(play(times(12, (i) => [[tool, { n: i }, "ok"], ["Bash", { command: "npm test" }]])).includes("stop"), tool);
+  }
+});

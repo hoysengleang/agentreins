@@ -78,6 +78,14 @@ test("it says which brakes were wrong and which still need a mark", () => {
   assert.doesNotMatch(text, /another project|cargo test/, "nothing from elsewhere, and no list of the right ones");
 });
 
+test("only a project that Claude Code works in hears how to track its cost", () => {
+  const dbPath = join(tempDir(), "h.db"), store = new Store(dbPath);
+  for (const [project, source] of [["free", "opencode"], ["paid", "claude-code"]]) store.record(ev(60, "prompt", { project, source, session_id: project }), null);
+  store.close();
+  assert.match(run({ dbPath, dir: ".", project: "free", days: 14 }).text, /Cost +None recorded\n/);
+  assert.match(run({ dbPath, dir: ".", project: "paid", days: 14 }).text, /Cost +None recorded\. To track Claude Code: .*cost on\n/);
+});
+
 test("the report and the page describe a brake in the same words", () => {
   const dbPath = history(), { text } = run({ dbPath, dir: ".", project: "shop", days: 14 });
   for (const b of read(dbPath, "shop", 14).brakes.filter((b) => b.mark !== "right")) {

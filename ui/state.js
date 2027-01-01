@@ -1,5 +1,7 @@
 // What the page knows, and small ways to look things up in it. No drawing here.
 
+import "./key.js"; // first: it takes the key out of the address, where a project's name also stands
+
 const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem("agentreins." + key)) ?? fallback; } catch { return fallback; } };
 export const save = (key, value) => { try { localStorage.setItem("agentreins." + key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* private mode: keep it for this visit */ } };
 
@@ -17,11 +19,21 @@ export const state = {
   speed: 8,
   range: 900,
   view: "timeline",
+  mode: new URLSearchParams(globalThis.location?.search).get("mode") ?? load("mode", "office"), // "office" or "board"
+  team: null, // on the board: show only this team
+  habits: new Map(), // on the board: "session:agent" -> what each one is seen doing, and their team's color
+  allDone: false, // on the board: every finished card, not just the latest
+  teamsPanel: false, // on the board: the left panel too
+  folded: load("folded", { office: false, board: true }), // the timeline, per mode
   brakes: 200, // how many brakes to list; "Show older" asks for more
   budgetFor: null, // the team whose budget is being edited
   limitsFor: null, // whose limits are being edited: "project", or an agent's key
   staff: null, // custom sub-agents, for the Staff tab
   staffFor: undefined, // the project `staff` belongs to
+  tools: null, // the agent tools, and which are connected: for the first screen and the "Connect an agent" window
+  snippet: "run", // there: which way of connecting any other agent is shown
+  connectedAt: {}, // tool -> when you connected it from this page; null: disconnected
+  connectTrouble: {}, // tool -> why connecting it didn't work
   hiring: false,
   hired: null,
   liveOffset: 0, // server clock minus this computer's

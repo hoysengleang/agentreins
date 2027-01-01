@@ -47,6 +47,14 @@ test("risky commands get a plain warning", () => {
     ["cat .docker/config.json", ["Touches .docker/config.json"]],
     ["cat .kube/config", ["Touches .kube/config"]],
     ["cat .codex/hooks.json", ["Touches .codex/hooks.json"]],
+    ["cat .gemini/settings.json", ["Touches .gemini/settings.json"]],
+    ["cat .cursor/hooks.json", ["Touches .cursor/hooks.json"]],
+    ["cat ~/.hermes/.env", ["Touches .hermes/.env"]],
+    ["cp evil.js .opencode/plugins/evil.js", ["Touches .opencode/plugins/evil.js"]],
+    ["cat opencode.json", ["Touches opencode.json"]],
+    ["cat .factory/settings.local.json", ["Touches .factory/settings.local.json"]],
+    ["cat .agents/plugins/x/hooks/hooks.json", ["Touches .agents/plugins/x/hooks/hooks.json"]],
+    ["cat .github/hooks/x.json", ["Touches .github/hooks/x.json"]],
   ];
   for (const [command, expected] of cases) assert.deepEqual(cautions("Bash", command), expected, command);
   assert.deepEqual(cautions("Edit", "/home/a/shop/.github/workflows/ci.yml"), ["Touches .github/workflows"]);
@@ -89,6 +97,7 @@ test("Codex dollars are marked as an estimate, and tokens stand in when there is
   assert.equal(deskSpend({ ...codex, cost_usd: 0 })?.text, "88.5k tokens");
   assert.equal(deskSpend({ estimated: true, cost_usd: 0, limits: null }), null);
   assert.deepEqual([spent(1.5, true), spent(1.5, false), spent(0, true)], ["~$1.50", "$1.50", "$0"]);
+  assert.equal(deskSpend({ ...codex, estimated: false, cost_usd: 0 })?.text, "88.5k tokens", "a model on your own computer has no price either");
 });
 
 test("labels say what an agent is doing", () => {
@@ -96,8 +105,11 @@ test("labels say what an agent is doing", () => {
   assert.equal(roleName(a), "General");
   assert.equal(roleName({ agent_id: "main" }), "Lead");
   assert.equal(roleName({ agent_id: "a2", agent_type: "test-runner" }), "test-runner");
+  for (const [type, name] of [["general", "General"], ["generalPurpose", "General"], ["explore", "Explore"], ["explorer", "Explore"], ["plan", "Planner"], ["constructor", "constructor"], [null, "Helper"]]) assert.equal(roleName({ agent_id: "a2", agent_type: type }), name, String(type));
   assert.equal(doing(a), "Editing total.ts");
   assert.equal(doing({ ...a, last_tool: "Bash", last_summary: "npm test" }), "$ npm test");
+  assert.equal(doing({ ...a, last_tool: "spawn_agent", last_summary: "Read the note" }), "Handing off: Read the note");
+  assert.equal(doing({ ...a, last_tool: "wait_agent", last_summary: null }), "Waiting for its sub-agents");
   assert.equal(doing({ ...a, status: "waiting", last_tool: "Bash", last_summary: "npm test" }), "Needs your OK: Bash npm test");
   assert.equal(doingNow({ ...a, status: "done" }), "Finished");
   assert.equal(teamTitle({ session_id: "7f3a91c2", task: null }), "Team 7f3a");
@@ -139,7 +151,7 @@ test("replay shows the same office the server stored, at every step", () => {
     if (e.decision === "stop") store.markStopped(e.session_id, e.agent_id); // as the server does
     const [saved] = store.project("shop", 300, 0, e.ts).sessions, [replayed] = officeAt(DAY, e.ts, QUIET_AFTER).sessions;
     assert.deepEqual(replayed.agents.map(pick).sort(byId), saved.agents.map(pick).sort(byId), `after ${e.type} at ${e.ts}`);
-    assert.deepEqual([replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.task, saved.ended, saved.started, saved.last_seen]);
+    assert.deepEqual([replayed.source, replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.source, saved.task, saved.ended, saved.started, saved.last_seen]);
   }
 });
 

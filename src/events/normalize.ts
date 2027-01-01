@@ -1,15 +1,13 @@
 import { basename } from "node:path";
 import { hideSecrets } from "./secrets.js";
 
-/** The coding tools agentreins listens to. */
-export type AgentTool = "claude-code" | "codex";
-
 /** Event format v0: one shape for every connector. */
 export type AgentEvent = {
   v: 0;
   id?: number;
   ts: number;
-  source: AgentTool | "agentreins";
+  /** Which agent tool: an id from tools.ts, or the name an own agent gave itself. "agentreins" for what the office did. */
+  source: string;
   project: string;
   session_id: string;
   agent_id: string;
@@ -60,8 +58,8 @@ export const CODEX_HOOK_EVENTS = CLAUDE_HOOK_EVENTS.filter((e) => e !== "PostToo
 
 const MAX_SUMMARY = 200;
 
-/** Turn a hook's JSON into an event. Claude Code and Codex send the same fields. */
-export function normalizeHook(raw: any, source: AgentTool, projectOverride?: string): AgentEvent {
+/** Turn a hook's JSON into an event. The fields are Claude Code's; dialects.ts brings what other tools send into that shape. */
+export function normalizeHook(raw: any, source: string, projectOverride?: string): AgentEvent {
   const hook = typeof raw?.hook_event_name === "string" ? raw.hook_event_name : undefined;
   return {
     v: 0,
@@ -111,8 +109,9 @@ function relativize(summary: string | undefined, cwd: string | undefined): strin
   return summary.split(base).join("");
 }
 
-function clip(s: string | undefined): string | undefined {
-  if (!s) return undefined;
+/** On one line, not too long, and without passwords. */
+export function clip(s: unknown): string | undefined {
+  if (typeof s !== "string" || !s) return undefined;
   const one = hideSecrets(s.replace(/\s+/g, " ").trim()); // before it's cut, or half a password is left over
   return one.length > MAX_SUMMARY ? one.slice(0, MAX_SUMMARY - 1) + "…" : one;
 }

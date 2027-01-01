@@ -3,6 +3,7 @@ import { lookFor, drawPerson, drawBadge } from "./people.js";
 import { drawDesk, drawChairSeat, drawChairBack, drawPlant, drawSofa, drawCoffeeTable, drawCoffeeMachine, drawBookshelf, drawFloorLamp, drawDeskProps } from "./furniture.js";
 import { drawWallTV, drawWallClock, drawWindow, skyAt, drawWallBoard, drawDoor, planks, sunPool, wainscot, drawPainting, drawSlab, drawNight } from "./room.js";
 import { roleName, teamNames, teamTitle, activityOf, doing, doingNow, limitShare, limitTone, money, spent, deskSpend } from "../lib/labels.js";
+import { toolName } from "../lib/tools.js";
 
 // Floor plan, in metres.
 const WALL_H = 2.6;
@@ -45,6 +46,7 @@ export class Office {
     this.data = null;
     this.project = null;
     this.offset = 0;
+    this.paused = false; // the board is showing: keep up with who is where, but draw nothing
     this.rate = 1; // replay speed: people walk faster when time does
     this.theme = "day";
     this.selected = null;
@@ -60,23 +62,26 @@ export class Office {
     this.dark = document.createElement("canvas");
     this.layout = null;
     this.last = performance.now();
+    // the graphics card restarted (a laptop woke up, say) and gave its canvases back empty: draw the kept room again too
+    for (const c of [canvas, this.room]) c.addEventListener("contextrestored", () => { this.roomKey = ""; this.redraw(); });
 
     // drag to look around, Ctrl/Cmd + scroll (or pinch) to zoom, click a person to select
     let drag = null;
+    const grip = (now) => { canvas.classList.toggle("over", now === "over"); canvas.classList.toggle("held", now === "held"); }; // the pointer's shape
     canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, cx: this.camTo.x, cy: this.camTo.y, moved: false }; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener("pointermove", (e) => {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
-        if (drag.moved) { this.cam.x = this.camTo.x = drag.cx + dx; this.cam.y = this.camTo.y = drag.cy + dy; canvas.style.cursor = "grabbing"; this.redraw(); return; }
+        if (drag.moved) { this.cam.x = this.camTo.x = drag.cx + dx; this.cam.y = this.camTo.y = drag.cy + dy; grip("held"); this.redraw(); return; }
       }
       this.setHover(this.hitTest(e), true);
-      canvas.style.cursor = this.hover ? "pointer" : "grab";
+      grip(this.hover ? "over" : "");
     });
     canvas.addEventListener("pointerup", (e) => {
       const wasDrag = drag?.moved;
       drag = null;
-      canvas.style.cursor = "grab";
+      grip("");
       if (!wasDrag) this.onSelect(this.hitTest(e));
     });
     canvas.addEventListener("pointercancel", () => { drag = null; });
@@ -125,7 +130,9 @@ export class Office {
     this.redraw();
   }
 
-  redraw() { this.draw(performance.now() / 1000); }
+  redraw() { if (!this.held) this.draw(performance.now() / 1000); }
+  /** Change several things and draw only what comes out, in the next frame. */
+  atOnce(work) { this.held = true; try { return work(); } finally { this.held = false; this.last = 0; } }
 
   /** Zoom by factor f, keeping the point (mx, my) on the canvas still. */
   zoomAt(f, mx = (this.inset.l + this.cssW - this.inset.r) / 2, my = this.cssH / 2, now = REDUCED) {
@@ -348,7 +355,21 @@ export class Office {
 
   // ---------- frame ----------
 
+  /** Where everyone is on the screen, by key: { x, y }. */
+  spots() {
+    const r = this.canvas.getBoundingClientRect(), out = new Map();
+    if (this.layout && this.U) for (const e of this.ents.values()) { const [x, y] = new View(this.ctx, this.U, this.ox, this.oy).P(e.x, e.y, 0.9); out.set(e.key, { x: r.left + x, y: r.top + y }); }
+    return out;
+  }
+
+  pause(on) {
+    if (on === this.paused) return;
+    this.paused = on;
+    if (!on) { this.resize(); this.relayout({ teleport: true }); }
+  }
+
   frame(t) {
+    if (this.paused) { this.last = t; return; }
     const passed = (t - this.last) / 1000, dt = Math.min(0.12, passed);
     let walking = false;
     for (const e of this.ents.values()) if (e.path.length) { walking = true; break; }
@@ -381,7 +402,7 @@ export class Office {
 
   draw(t) {
     const L = this.layout;
-    if (!L || !this.base) return;
+    if (!L || !this.base || this.paused) return;
     const ctx = this.ctx, dpr = window.devicePixelRatio || 1, night = this.theme === "night";
     const ink = this.ink = INKS[this.theme];
     this.U = this.base.U * this.cam.z;
@@ -532,13 +553,13 @@ export class Office {
     drawWallBoard(V, DOOR_Y + 2.0, 2.2);
   }
 
-  /** The team's task and money, written on the front edge of its rug. */
+  /** The team's task, its money and what it runs in, written on the front edge of its rug. */
   drawSign(V, p, ink) {
     const s = p.s, over = s.budget_usd != null && s.cost_usd >= s.budget_usd;
     const busy = s.agents.filter((a) => a.status === "running" || a.status === "waiting").length;
     const spend = s.cost_usd > 0 || s.budget_usd != null ? spent(s.cost_usd, s.estimated) + (s.budget_usd != null ? " of " + money(s.budget_usd) : "") : null;
     const x = p.x + 0.36, y = p.y + p.d - 0.32, note = s.stop_requested ? "Stopping" : over ? (s.estimated ? "Over budget" : "Budget spent") : busy ? `${busy} working` : "On a break";
-    floorText(V, [note, spend].filter(Boolean).join("  ·  "), x, y, { size: 0.27, maxW: p.w - 0.7, color: ink.signSub, font: "500", family: SANS });
+    floorText(V, [note, spend, toolName(s.source)].filter(Boolean).join("  ·  "), x, y, { size: 0.27, maxW: p.w - 0.7, color: ink.signSub, font: "500", family: SANS });
     floorText(V, teamTitle(s), x, y - 0.4, { size: 0.42, maxW: p.w - 0.7, color: ink.sign, family: SERIF });
   }
 
@@ -620,7 +641,7 @@ export class Office {
     }
     // speech bubbles only when they matter: someone needs you, or you point at them
     if (!pointed && !waiting) return;
-    const who = [roleName(a), this.names.get(e.key)].filter(Boolean).join(" ");
+    const who = [roleName(a), this.names.get(e.key) ?? (e.session && a.agent_id === "main" ? toolName(e.session.source) : null)].filter(Boolean).join(" ");
     const text = moving && !waiting ? "On the way" : inLounge ? doingNow(a, this.now()) : doing(a, this.now());
     this.bubble(e.key, fit(text, 42), hx, moving ? hy + U * 0.3 : hy - r - 3, waiting, pointed ? who : null, ink);
   }

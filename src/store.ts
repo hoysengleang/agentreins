@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AgentEvent, BrakeKind, CostRecord } from "./events/normalize.js";
 import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./hooks/guard.js";
@@ -34,6 +34,8 @@ export type AgentRow = {
   /** The work clock stands still while an agent waits for you or has finished. */
   idle_since: number | null;
   idle_s: number;
+  /** What its lead asked it to do, in a few words. Null when that isn't certain. See hooks/handoffs.ts. */
+  task: string | null;
 };
 
 export type SessionRow = {
@@ -150,6 +152,7 @@ const TABLES: Record<string, Record<string, string>> = {
     limit_told: "REAL",
     idle_since: "REAL",
     idle_s: "REAL NOT NULL DEFAULT 0",
+    task: "TEXT",
   },
   brakes: {
     id: "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -174,6 +177,7 @@ const EXTRA = `
 CREATE INDEX IF NOT EXISTS events_project ON events(project, id);
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
 CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, last_seen);
+CREATE INDEX IF NOT EXISTS agents_id ON agents(agent_id);
 `;
 
 /** Days of event history to keep. Sessions and agent totals are kept. */
@@ -187,6 +191,11 @@ WHERE b.project = ?`;
 /** How many brakes the page gets, unless it asks for older ones too. */
 const BRAKES_SHOWN = 200;
 
+/** It holds your prompts and commands, so other people on this computer may not read it. SQLite gives the files beside it the same rights. */
+function onlyForYou(path: string): void {
+  for (const file of [path, path + "-wal", path + "-shm"]) try { if (existsSync(file)) chmodSync(file, 0o600); } catch { /* somebody else's file, or a drive without rights */ }
+}
+
 export class Store {
   private db: DatabaseSync;
   private statements = new Map<string, StatementSync>();
@@ -194,8 +203,9 @@ export class Store {
   private defaultLimits: Limits;
 
   constructor(path: string, opts: { defaultBudget?: number | null; defaultLimits?: Limits } = {}) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
+    if (path !== ":memory:") onlyForYou(path);
     this.defaultBudget = opts.defaultBudget ?? null;
     this.defaultLimits = opts.defaultLimits ?? NO_LIMITS;
     // Every hook waits for its event to be saved, so saving has to be quick. With NORMAL a power cut can lose the
@@ -243,7 +253,7 @@ export class Store {
     return Boolean(this.sql(`SELECT 1 FROM sessions WHERE session_id = ?`).get(session_id));
   }
 
-  /** The folder Claude Code was last started in for this project, where its .claude/ settings live. */
+  /** The folder an agent was last started in for this project: the settings of its tools live there. */
   projectDir(project: string): string | null {
     const r = this
       .sql(`SELECT cwd FROM sessions WHERE project = ? AND cwd IS NOT NULL ORDER BY last_seen DESC LIMIT 1`)
@@ -251,13 +261,37 @@ export class Store {
     return r?.cwd ?? null;
   }
 
+  /** When each agent tool was last heard, in one project or anywhere: name -> seconds. */
+  heard(project: string | null): Record<string, number> {
+    const rows = this.sql(`SELECT source, MAX(last_seen) AS at FROM sessions WHERE (?1 IS NULL OR project = ?1) AND source IS NOT NULL GROUP BY source`).all(project) as { source: string; at: number }[];
+    return Object.fromEntries(rows.map((r) => [r.source, r.at]));
+  }
+
   session(session_id: string): SessionRow | undefined {
     return this.sql(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
   }
 
-  private statusOf(session_id: string, agent_id: string): AgentStatus | undefined {
+  /** Undefined for an agent nobody has heard of. */
+  statusOf(session_id: string, agent_id: string): AgentStatus | undefined {
     const r = this.sql(`SELECT status FROM agents WHERE session_id = ? AND agent_id = ?`).get(session_id, agent_id) as { status: AgentStatus } | undefined;
     return r?.status;
+  }
+
+  /** The session of the lead, if this session is really one of its sub-agents. */
+  leadOf(session_id: string): string | undefined {
+    const r = this.sql(`SELECT session_id FROM agents WHERE agent_id = ? AND session_id != ? ORDER BY last_seen DESC LIMIT 1`).get(session_id ?? "", session_id ?? "") as { session_id: string } | undefined;
+    return r?.session_id;
+  }
+
+  /** The sub-agents of a team that haven't finished, oldest first. */
+  atWork(session_id: string): Pick<AgentRow, "agent_id" | "agent_type" | "task">[] {
+    return this.sql(`SELECT agent_id, agent_type, task FROM agents WHERE session_id = ? AND agent_id != 'main' AND status IN ('running', 'waiting') ORDER BY started`).all(session_id ?? "") as ReturnType<Store["atWork"]>;
+  }
+
+  /** An agent at work says it's still there. That's news, but nothing for the history. */
+  touch(session_id: string, agent_id: string, now = Date.now() / 1000): void {
+    this.sql(`UPDATE agents SET last_seen = ? WHERE session_id = ? AND agent_id = ? AND status IN ('running', 'waiting')`).run(now, session_id, agent_id);
+    this.sql(`UPDATE sessions SET last_seen = ? WHERE session_id = ? AND ended IS NULL`).run(now, session_id);
   }
 
   /** Save an event and update the session and agent it belongs to. Returns the event id. ui/timeline/replay.js mirrors these rules. */
@@ -471,6 +505,11 @@ export class Store {
       .sql(`UPDATE agents SET status = 'running' WHERE session_id = ? AND agent_id = ? AND status = 'waiting'`)
       .run(session_id, agent_id);
     return Number(r.changes) > 0;
+  }
+
+  /** What a sub-agent was asked to do. */
+  setTask(session_id: string, agent_id: string, task: string): void {
+    this.sql(`UPDATE agents SET task = ? WHERE session_id = ? AND agent_id = ?`).run(task, session_id, agent_id);
   }
 
   /** `keep` leaves the stop in force, for tools that can only be refused one call at a time. */

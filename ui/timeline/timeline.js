@@ -23,6 +23,7 @@ export class Timeline {
     plot.addEventListener("pointermove", (e) => { if (dragging) seek(e); this.showTip(e); });
     for (const type of ["pointerup", "pointercancel"]) plot.addEventListener(type, () => { dragging = false; });
     plot.addEventListener("pointerleave", () => { tip.hidden = true; this.onHover(null); if (this.hover) { this.hover = null; this.draw(); } });
+    plot.addEventListener("contextrestored", () => this.draw()); // the graphics card restarted: the plot came back empty
     // the same playhead for the keyboard: a plain slider over the axis
     range.addEventListener("input", () => this.onSeek(Number(range.value)));
     new ResizeObserver(() => this.draw()).observe(els.plotBox);

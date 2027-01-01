@@ -19,7 +19,7 @@ const COMMAND = [
   [/\bgit\s+(push|commit)\b[^;&|]*\s--no-verify\b/, "Skips git hooks"],
   [/\bkill(all)?\b|\bpkill\b|\bsystemctl\s+(stop|restart|disable)\b/, "Stops running programs"],
 ];
-const SENSITIVE = /(^|[\s/"'=<>])(\.env(\.\w+)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.pypirc|\.docker\/config\.json|kubeconfig|\.kube\/config|id_(rsa|ed25519)\S*|[\w.-]+\.(pem|key)|credentials(\.\w+)?|\.(ba|z)shrc|\.git\/(hooks|config)|\.github\/workflows|\.claude\/settings\S*|\.codex\/(config|auth|hooks)\S*)($|[\s/"';|&)])/;
+const SENSITIVE = /(^|[\s/"'=<>])(\.env(\.\w+)?|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.pypirc|\.docker\/config\.json|kubeconfig|\.kube\/config|id_(rsa|ed25519)\S*|[\w.-]+\.(pem|key)|credentials(\.\w+)?|\.(ba|z)shrc|\.git\/(hooks|config)|\.github\/workflows|\.(claude|gemini|qwen|factory)\/settings\S*|\.codex\/(config|auth|hooks)\S*|\.cursor\/(hooks|mcp|cli)\S*|\.opencode\/plugins?\/\S*|opencode\.jsonc?|\.hermes\/(config|plugins|\.env)\S*|\.agents\/plugins\S*|\.github\/hooks\S*)($|[\s/"';|&)])/;
 
 /** Short, plain warnings for a request. An empty list means "nothing recognised", not "safe". */
 export function cautions(tool, detail) {

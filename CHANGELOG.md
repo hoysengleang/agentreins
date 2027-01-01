@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.2.0 (not released yet)
+
+**Any agent can come in,** paid or on your own computer:
+
+- **`npx agentreins-office init` finds the agents on your computer and connects them all:** Claude Code, Codex, OpenCode, Hermes, Gemini CLI, Cursor, Copilot CLI, Qwen Code, Factory Droid and Goose. The first four were tried with the real ones, the others are made from their docs. Before, plain `init` meant Claude Code only; `--agent claude` still does.
+- **Or click +** at the top of the page. It shows which agents are here, which are connected and which were heard from.
+- **New: `npx agentreins-office run -- <command>`** for every other agent, like Aider or a script with a local model. You see it at work, and Stop ends it.
+- **An agent you wrote** tells the office what it does with one line of JSON, and reads back: carry on, refuse or stop. See [docs/CONNECT.md](docs/CONNECT.md).
+- **`doctor` says which agents were heard from,** and which weren't.
+- **An agent whose program is gone leaves its desk,** with its sub-agents, if it said it was alive before (OpenCode, Hermes, `run`, and your own if it sends `alive`).
+
+**A second way to see them:**
+
+- **New: the Board.** The same agents as cards in four columns: Working, Worth a look, Needs you, Done. You answer and stop right on the card. Switch at the top of the page or press `b`; the page remembers your choice.
+- **Every card is a desk with its agent behind it,** in 3D and drawn live: they type, read, think, wave when they need you, and carry their own card to the next column. No downloads and no new packages. Without WebGL 2 you get drawings instead.
+- **Point at a card** to see who gave work to whom.
+- **Every agent has a pointer** with its name on it, which taps the card when it does something. Near your own pointer they hide, so you only ever see one there.
+- **Worth a look** collects agents that repeat a call, have used 80% of a limit, or have gone silent.
+- **Sub-agents show the task they were given,** on the board and on their cards. If two of a kind start at once and nobody says which is which, the name waits until it's certain.
+- The demo's sub-agents now finish, and new ones arrive.
+
+**Also:**
+
+- The Staff tab, for hiring sub-agents, is only there in projects that Claude Code works in. No other tool reads those files.
+- `report` tells you about `cost on` only if Claude Code worked in the project.
+- When the graphics card restarts, after a laptop wakes up for example, the page draws itself again. Before, the office stayed without floor and walls until you zoomed or moved it.
+
+**Fewer false alarms, and a lock:**
+
+- **The loop brake leaves more healthy agents alone.** It used to refuse, and in the end stop, an agent that:
+  - looks at a page after each click or scroll in a browser,
+  - edits with an MCP tool and tests after each edit,
+  - ticks off a plan while it reads,
+  - leads a Codex team and waits for it.
+- **And it sees more real loops:** editing, testing, undoing and testing again, and the same round of up to 12 calls. Before, only rounds of up to 3 were refused.
+- **A tool that keeps failing is a loop,** also when the agent does other small things in between. A job that goes from 40% to 50% isn't.
+- **Advice about a call comes once,** until the agent makes progress.
+- **Ctrl+Z no longer pauses the office.** A paused office kept every agent waiting up to two minutes per call.
+- **The office page has a lock.** Before, anybody with an account on your computer could open it, read along and press Approve. The terminal now shows a link with a key; your browser remembers it, so you click it once. Lost it? Run `npx agentreins-office` again. Agents and hooks need no key, so there is nothing to connect again.
+- **An agent can't approve itself so easily.** Without the key its `curl` to the office gets nowhere, and plainly reaching for the buttons or the key is refused and shows in the history. A program that wants to can still get around that: agentreins is no sandbox.
+- **Only you can read the history file.** On a computer with more users, others could open it. Files from older versions are changed at the next start.
+
 ## 0.1.8 (not released yet)
 
 - **Say whether a brake was right.** The new Brakes tab lists every time a limit, a budget or the loop brake stepped in, with Right and Wrong buttons. Advice, a question and a refusal over the same thing are one brake, so you answer once. Click again to take it back. Brakes from before this version aren't in the list.

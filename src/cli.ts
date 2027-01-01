@@ -7,6 +7,7 @@ import { costOff, costOn } from "./setup/cost.js";
 import { doctor } from "./setup/doctor.js";
 import { DEFAULT_LOOP } from "./hooks/guard.js";
 import { DEFAULT_PORT, RUN, version } from "./term.js";
+import { TOOLS } from "./tools.js";
 
 // node:sqlite (used by the server) arrived in Node 22.13. Say so plainly instead of crashing on import.
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -19,9 +20,10 @@ const HELP = `agentreins: see every sub-agent, and stop the one that's running a
 
 Usage:
   ${RUN} [start]          Open the office: a page on this computer
-  ${RUN} init [dir]       Connect a project (hooks in .claude/settings.local.json)
+  ${RUN} init [dir]       Connect a project: every agent tool it finds on this computer
   ${RUN} remove [dir]     Disconnect it again
-  ${RUN} cost on|off      Turn token and cost tracking on or off (~/.claude/settings.json)
+  ${RUN} run -- <command> Run any other agent and see it in the office, for example: run -- aider
+  ${RUN} cost on|off      Claude Code: turn token and cost tracking on or off (~/.claude/settings.json)
   ${RUN} doctor [dir]     Check that a project's agents really reach the office
   ${RUN} report [dir]     A project's last days in short: work, cost, and brakes right or wrong
 
@@ -36,37 +38,49 @@ Brakes (start). You can change the first four per project, team or agent in the 
 Options:
   --port <n>             Port (default 7788, or AGENTREINS_PORT)
   --db <path>            History (default ~/.agentreins/agentreins.db, or AGENTREINS_DB)
-  --project <name>       init: name shown in the office (default: folder name). report: which project
+  --project <name>       init, run: name shown in the office (default: folder name). report: which project
+  --name <name>          run: what to call the agent (default: its command)
   --days <n>             report: how far back, up to 30 days (default 14)
-  --codex                init/remove: connect Codex instead of Claude Code (.codex/hooks.json)
-  --shared               init/remove: use .claude/settings.json (committed, affects teammates)
+  --agent <names>        init, remove: only these, like claude,codex,opencode. One of ${TOOLS.map((t) => t.command).slice(0, 5).join(", ")},
+                           ${TOOLS.map((t) => t.command).slice(5).join(", ")}
+  --codex                The same as --agent codex
+  --shared               init, remove: use the settings file that's committed and affects teammates (claude, droid)
   -v, --version          Print version
   -h, --help             Print this help
 
 No agents running yet? Start it and add /?demo to the address.
 `;
 
+const OPTIONS = {
+  port: { type: "string" },
+  db: { type: "string" },
+  budget: { type: "string" },
+  "agent-budget": { type: "string" },
+  "agent-minutes": { type: "string" },
+  "agent-calls": { type: "string" },
+  loop: { type: "string" },
+  "approve-wait": { type: "string" },
+  agent: { type: "string", multiple: true },
+  codex: { type: "boolean", default: false },
+  shared: { type: "boolean", default: false },
+  project: { type: "string" },
+  name: { type: "string" },
+  days: { type: "string" },
+  version: { type: "boolean", short: "v" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+/** `run aider --model x`: what follows `run` belongs to that command, with or without -- in front of it. */
+function split(args: string[]): [ours: string[], theirs: string[]] {
+  const words = parseArgs({ args, options: OPTIONS, allowPositionals: true, strict: false, tokens: true }).tokens.filter((t) => t.kind === "positional");
+  const at = words[0]?.value === "run" ? words[1]?.index ?? args.length : args.length;
+  return [args.slice(0, at), args.slice(at)];
+}
+const [ours, theirs] = split(process.argv.slice(2));
+
 function readArgs() {
   try {
-    return parseArgs({
-      allowPositionals: true,
-      options: {
-        port: { type: "string" },
-        db: { type: "string" },
-        budget: { type: "string" },
-        "agent-budget": { type: "string" },
-        "agent-minutes": { type: "string" },
-        "agent-calls": { type: "string" },
-        loop: { type: "string" },
-        "approve-wait": { type: "string" },
-        codex: { type: "boolean", default: false },
-        shared: { type: "boolean", default: false },
-        project: { type: "string" },
-        days: { type: "string" },
-        version: { type: "boolean", short: "v" },
-        help: { type: "boolean", short: "h" },
-      },
-    });
+    return parseArgs({ args: ours, options: OPTIONS, allowPositionals: true });
   } catch (err) {
     console.error(`agentreins: ${(err as Error).message.split(". ")[0]}\nSee every option with: ${RUN} --help`);
     process.exit(1);
@@ -113,12 +127,16 @@ try {
       approveWait: number("approve-wait", upTo(110)) ?? 90,
     };
     hideSqliteWarning();
-    const { startServer } = await import("./server/server.js");
-    startServer(options);
+    const { startServer } = await import("./server/server.js"), { officeKey } = await import("./server/key.js");
+    startServer({ ...options, key: officeKey() });
   } else if (command === "init") {
-    init({ dir: arg ?? ".", port, shared: values.shared, codex: values.codex, project: values.project });
+    init({ dir: arg ?? ".", port, shared: values.shared, codex: values.codex, agents: values.agent, project: values.project });
   } else if (command === "remove") {
-    remove({ dir: arg ?? ".", shared: values.shared, codex: values.codex });
+    remove({ dir: arg ?? ".", shared: values.shared, codex: values.codex, agents: values.agent });
+  } else if (command === "run") {
+    if (!theirs.length) throw new Error(`say what to run, for example: ${RUN} run -- aider`);
+    const { run } = await import("./run.js");
+    process.exitCode = await run({ command: theirs, port, name: values.name, project: values.project });
   } else if (command === "doctor") {
     if (!(await doctor({ dir: arg ?? ".", port: givenPort == null ? undefined : port }))) process.exitCode = 1;
   } else if (command === "report") {

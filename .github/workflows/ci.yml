@@ -52,8 +52,8 @@ jobs:
         run: |
           node dist/cli.js --port 7790 --db "$RUNNER_TEMP/office.db" & office=$!
           sleep 3
-          mkdir -p "$RUNNER_TEMP/shop" && node dist/cli.js init "$RUNNER_TEMP/shop" --port 7790
+          mkdir -p "$RUNNER_TEMP/shop" && node dist/cli.js init "$RUNNER_TEMP/shop" --port 7790 --agent claude
           node -e 'const { hooks } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(hooks.PreToolUse[0].hooks[0].command)' "$RUNNER_TEMP/shop/.claude/settings.local.json" > hook.sh
           echo '{"session_id":"s1","cwd":"/tmp/shop","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' | bash hook.sh
-          curl -sf "http://127.0.0.1:7790/api/project?name=shop" | grep '"session_id":"s1"' > /dev/null && echo "The office saw it"
+          curl -sf -H "authorization: Bearer $(cat ~/.agentreins/key)" "http://127.0.0.1:7790/api/project?name=shop" | grep '"session_id":"s1"' > /dev/null && echo "The office saw it"
           kill $office

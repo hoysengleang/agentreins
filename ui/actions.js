@@ -1,4 +1,5 @@
 // Every button, form and key. A button says what it does with data-act="name"; ACTIONS has the rest.
+import { unlock } from "./panels/lock.js";
 import { LIMITS } from "./lib/labels.js";
 import { baseLook } from "./office/people.js";
 import { $ } from "./lib/dom.js";
@@ -10,8 +11,11 @@ import { renderTeams } from "./panels/teams.js";
 import { settling, renderAsks } from "./panels/requests.js";
 import { renderCard } from "./panels/agent.js";
 import { loadStaff, renderStaff } from "./panels/staff.js";
+import { connectTools, renderConnect, toConnect } from "./panels/connect.js";
+import { renderWelcome } from "./panels/welcome.js";
 import { windowNow, renderTimeline, renderLog } from "./panels/dock.js";
-import { renderAll, loadAll, goFloor, select, goLive, toast, act, fail } from "./page.js";
+import { renderBoard } from "./board/board.js";
+import { renderAll, loadAll, loadTools, goFloor, select, setMode, fold, toggleTeamsPanel, goLive, toast, act, fail } from "./page.js";
 
 function setTab(attr, group, name) {
   for (const b of document.querySelectorAll(`[role=tab][data-${attr}]`)) b.setAttribute("aria-selected", String(b.dataset[attr] === name));
@@ -24,10 +28,14 @@ export function setTheme(theme) {
   if (state.detail || !state.project) { renderBar(); renderTimeline(); }
 }
 
-function saveWardrobe() { save("wardrobe", state.wardrobe); office.setWardrobe(state.wardrobe); renderTeams(); renderAsks(); renderCard(); }
+function saveWardrobe() { save("wardrobe", state.wardrobe); office.setWardrobe(state.wardrobe); renderTeams(); renderAsks(); renderCard(); renderBoard(); }
 
 const ACTIONS = {
   floor: (el) => goFloor(el.dataset.floor),
+  mode: (el) => setMode(el.dataset.mode),
+  team: (el) => { state.team = el.dataset.session || null; state.allDone = false; renderBoard(); el.scrollIntoView({ block: "nearest", inline: "nearest" }); },
+  teamsPanel: toggleTeamsPanel,
+  allDone: () => { state.allDone = true; renderBoard(); },
   pick: (el) => select(el.dataset.agent),
   closeCard: () => select(null),
   stop: (el) => act(el, "/api/stop", { session_id: el.dataset.session, agent_id: el.dataset.id }),
@@ -45,7 +53,7 @@ const ACTIONS = {
   mark: (el) => act(el, "/api/mark", { id: Number(el.dataset.id), mark: el.getAttribute("aria-pressed") === "true" ? null : el.dataset.mark }),
   olderBrakes: () => { state.brakes += 200; loadAll().catch(fail); },
   tab: (el) => { setTab("tab", ["teams", "staff"], el.dataset.tab); },
-  view: (el) => { state.view = el.dataset.view; setTab("view", ["timeline", "log", "brakes"], state.view); $("dock").classList.remove("folded"); fold(false); $("logFind").hidden = state.view !== "log"; $("keys").hidden = $("range").hidden = state.view !== "timeline"; renderAll(); },
+  view: (el) => { state.view = el.dataset.view; setTab("view", ["timeline", "log", "brakes"], state.view); fold(false); $("logFind").hidden = state.view !== "log"; $("keys").hidden = $("range").hidden = state.view !== "timeline"; renderAll(); },
   fold: () => fold(!$("dock").classList.contains("folded")),
   theme: () => { const t = document.documentElement.dataset.theme === "night" ? "day" : "night"; save("theme", t); setTheme(t); },
   notify: async () => {
@@ -71,18 +79,23 @@ const ACTIONS = {
   replayFrom: (el) => { const ts = Number(el.dataset.ts), w = windowNow(); state.replay = { t0: Math.min(w.t0, ts - 5), t1: w.t1, at: ts, playing: false }; renderAll({ teleport: true }); },
   look: (el) => { const { role, part, i, agent } = el.dataset, f = find(state.shown, agent); if (!f) return; const lead = f.a.agent_id === "main"; state.wardrobe[role] = { ...baseLook(lead ? f.s.session_id : f.a.agent_id, lead), ...state.wardrobe[role], [part]: Number(i) }; saveWardrobe(); },
   lookReset: (el) => { delete state.wardrobe[el.dataset.role]; saveWardrobe(); },
+  connect: () => { if ($("connect").open || !state.project) return; $("connect").showModal(); renderConnect(); loadTools().catch(fail); },
+  connectClose: () => $("connect").close(),
+  connectTool: (el) => connectNow(el, [el.dataset.tool], el.dataset.on !== "false"),
+  connectAll: (el) => connectNow(el, toConnect().map((x) => x.id)),
+  snippet: (el) => { state.snippet = el.dataset.way; renderConnect(); renderWelcome(); },
   hire: () => { state.hiring = true; state.hired = null; renderStaff(); document.querySelector("[data-form=hire] input")?.focus(); },
   hireCancel: () => { state.hiring = false; renderStaff(); },
   copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); el.classList.add("ok"); setTimeout(() => el.classList.remove("ok"), 1500); } catch { toast("Copying was blocked. Select the command and copy it instead."); } },
 };
 
-function fold(on) {
-  $("dock").classList.toggle("folded", on);
-  $("foldBtn").setAttribute("aria-expanded", String(!on));
-  $("foldBtn").setAttribute("aria-label", on ? "Show the timeline" : "Hide the timeline");
+async function connectNow(el, ids, on) {
+  el.disabled = true;
+  await connectTools(ids, on, loadTools).catch(fail);
 }
 
 document.addEventListener("click", (e) => {
+  if (e.target === $("connect")) return $("connect").close(); // beside the window
   const el = e.target.closest?.("[data-act]");
   if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el, e);
 });
@@ -90,7 +103,8 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target, data = new FormData(form);
-  if (form.dataset.form === "budget") {
+  if (form.dataset.form === "unlock") unlock(form, String(data.get("key")));
+  else if (form.dataset.form === "budget") {
     const v = String(data.get("usd")).trim();
     state.budgetFor = null;
     act(e.submitter ?? form, "/api/budget", { session_id: form.dataset.session, usd: v === "" ? null : Number(v) });
@@ -112,12 +126,15 @@ document.addEventListener("pointerover", (e) => { const who = e.target.closest?.
 document.addEventListener("pointerout", (e) => { if (e.target.closest?.(".who, .lane")) office.setHover(null); });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if (state.budgetFor) ACTIONS.budgetCancel(); else if (state.limitsFor) ACTIONS.limitsCancel(); else if (state.replay) goLive(); else if (state.selected) select(null); return; }
+  if ($("connect").open) return; // the browser closes it with Escape
+  if (e.key === "Escape") { if (state.budgetFor) ACTIONS.budgetCancel(); else if (state.limitsFor) ACTIONS.limitsCancel(); else if (state.replay) goLive(); else if (state.selected) select(null); else if (state.mode === "board" && state.teamsPanel) toggleTeamsPanel(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.nodeName)) return;
   if (e.key === "n") { // the next request; Tab then reaches its buttons
-    const cards = [...document.querySelectorAll(".ask")], i = cards.indexOf(document.activeElement?.closest?.(".ask"));
+    const cards = [...document.querySelectorAll(".ask:not(#fly .ask)")], i = cards.indexOf(document.activeElement?.closest?.(".ask"));
     cards[(i + 1) % cards.length]?.focus();
-  } else if (e.key === " " && state.replay && e.target === document.body) { e.preventDefault(); ACTIONS.play(); }
+  } else if (e.key === "b") setMode(state.mode === "board" ? "office" : "board");
+  else if (e.key === "c") ACTIONS.connect();
+  else if (e.key === " " && state.replay && e.target === document.body) { e.preventDefault(); ACTIONS.play(); }
 });
 
 $("logFind").addEventListener("input", renderLog);

@@ -93,11 +93,11 @@ export function listAgents(projectDir: string | null) {
  */
 export function hireAgent(projectDir: string | null, body: any): { ok: true; file: string; name: string } | { ok: false; status: number; error: string } {
   const root = rootOf(projectDir);
-  if (!root) return { ok: false, status: 404, error: "agentreins doesn't know this project's folder yet. Start Claude Code there once first." };
+  if (!root) return { ok: false, status: 404, error: "agentreins doesn't know this project's folder yet. Start an agent there once first." };
   const name = typeof body.name === "string" ? body.name.trim().toLowerCase() : "";
   if (!NAME.test(name)) return { ok: false, status: 400, error: "Name: use lowercase letters, numbers and dashes, like test-writer." };
   const description = typeof body.description === "string" ? body.description.replace(/\s+/g, " ").trim() : "";
-  if (description.length < 10 || description.length > 400) return { ok: false, status: 400, error: "Job description: write 10 to 400 characters about when Claude should use this agent." };
+  if (description.length < 10 || description.length > 400) return { ok: false, status: 400, error: "Job description: write 10 to 400 characters about when to use this agent." };
   if (!Array.isArray(body.tools)) return { ok: false, status: 400, error: "Tools must be a list of allowed tools." };
   const tools = body.tools.filter((t: unknown) => typeof t === "string" && HIREABLE_TOOLS.includes(t));
   if (tools.length !== body.tools.length) return { ok: false, status: 400, error: "Unknown tool." };

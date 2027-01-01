@@ -18,7 +18,7 @@ export type Question = {
   /** How often a repeated call was made. */
   times?: number;
   /** The tool's own "always allow" suggestion. Only its label goes to the page. */
-  always?: { label: string; update: object };
+  always?: { label: string; update: unknown };
 };
 
 /** "none" means nobody answered here in time, or the user wants to answer in the terminal. */
@@ -44,10 +44,13 @@ export class Approvals {
       .map(({ settle: _, always, ...q }) => ({ ...q, always: always && { label: always.label } }));
   }
 
-  /** Wait for the user's answer. `res` is the hook's connection: if the tool hangs up, the question is dropped. */
-  ask(question: Question, res: ServerResponse): Promise<Answer> {
+  /**
+   * Wait for the user's answer. `res` is the hook's connection: if the tool hangs up, the question is dropped.
+   * `atMost`: some agents can't wait as long as the user set.
+   */
+  ask(question: Question, res: ServerResponse, atMost = this.waitSeconds): Promise<Answer> {
     return new Promise((resolve) => {
-      const now = Date.now() / 1000, id = randomUUID();
+      const now = Date.now() / 1000, id = randomUUID(), seconds = Math.min(this.waitSeconds, Math.max(0, atMost));
       let timer: NodeJS.Timeout;
       const settle = (answer: Answer) => {
         if (!this.held.delete(id)) return;
@@ -58,9 +61,9 @@ export class Approvals {
         this.pages.send({ kind: "approval" });
       };
       const drop = () => { if (!res.writableEnded) settle({ choice: "none" }); };
-      timer = setTimeout(() => settle({ choice: "none" }), this.waitSeconds * 1000);
+      timer = setTimeout(() => settle({ choice: "none" }), seconds * 1000);
       res.on("close", drop);
-      this.held.set(id, { ...question, id, created: now, expires: now + this.waitSeconds, settle });
+      this.held.set(id, { ...question, id, created: now, expires: now + seconds, settle });
       this.pages.send({ kind: "approval" });
     });
   }

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { chmodSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Store } from "../src/store.js";
 import type { AgentEvent, EventType } from "../src/events/normalize.js";
 import { tempDir } from "./helpers.js";
@@ -267,4 +268,27 @@ test("the page gets the newest brakes, can ask for older ones, and always knows 
   assert.deepEqual([all.length, all.at(-1)!.summary], [205, "call 0"]);
   s.markBrake(ids[0], "right");
   assert.deepEqual([s.project("shop").brakes_total, s.project("shop").brakes_unmarked], [205, 204], "an old one that isn't sent counts too");
+});
+
+test("a sign of life is news about an agent at work, and nothing for the history", () => {
+  const s = new Store(":memory:"), start = ev("prompt");
+  s.record(start, null);
+  for (const agent_id of ["a1", "a2"]) s.record(ev("agent_start", { agent_id, ts: start.ts }), null);
+  s.record(ev("agent_stop", { agent_id: "a2", ts: start.ts + 1 }), null);
+  const now = start.ts + 3000, lines = s.project("shop", 300, 0, now).events.length;
+  assert.equal(agent(s, "a1", "s1", now).status, "quiet");
+  for (const id of ["a1", "a2"]) s.touch("s1", id, now - 5);
+  assert.deepEqual([agent(s, "a1", "s1", now).status, agent(s, "a2", "s1", now).status, agent(s, "a2", "s1", now).last_seen], ["running", "done", start.ts + 1], "whoever has finished stays finished");
+  assert.equal(s.project("shop", 300, 0, now).events.length, lines);
+  s.close();
+});
+
+test("only you can read the history, also one from an older version", { skip: process.platform === "win32" }, () => {
+  const path = join(tempDir(), "new", "h.db"), rights = (file: string) => (statSync(file).mode & 0o777).toString(8);
+  const open = () => { const s = new Store(path); s.record(ev("prompt", { summary: "secret plans" }), null); return s; };
+  const check = (s: Store) => { for (const f of readdirSync(dirname(path))) assert.equal(rights(join(dirname(path), f)), "600", f); s.close(); };
+  check(open());
+  assert.equal(rights(dirname(path)), "700");
+  chmodSync(path, 0o644);
+  check(open());
 });
