@@ -2,15 +2,17 @@
 // office is closed, which is good for the agent, but it also means nobody notices that nothing is being watched.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { request } from "node:http";
+import { existsSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { bold, cmd, DEFAULT_PORT, dim, green, list, portFlag, red, RUN, version, yellow } from "../term.js";
 import { TOOLS, toolOf, type Tool } from "../tools.js";
+import { plain } from "../events/words.js";
+import { ask, health } from "../server/ask.js";
 import { readKey } from "../server/key.js";
 import { rootOf } from "./agents.js";
-import { isHere, look, readSettings, settingsFiles, switchedOn } from "./connect.js";
+import { isHere, look, settingsFiles, switchedOn } from "./connect.js";
 import { costTarget, userSettingsPath } from "./cost.js";
+import { readSettings, tryText } from "./files.js";
 
 /** "problem": agents aren't watched, or not completely. "note": it works, but you may want to know. */
 export type Check = { state: "ok" | "note" | "problem"; what: string; text: string; fix?: string };
@@ -34,7 +36,7 @@ export async function examine({ dir, port: wanted, userSettings = userSettingsPa
     } catch {
       // Some tools allow comments in theirs. That's only worth a word if our hooks are in it.
       if (file === userSettings || /[\\/]\.(claude|codex)[\\/]/.test(file)) add("problem", "Settings", `${file} is not valid JSON, so its hooks don't run`, "Repair that file, then run this again");
-      else if (/\/hooks\/\w+\?project=/.test(readFileSync(file, "utf8"))) add("note", "Settings", `${file} isn't plain JSON, so the hooks in it can't be checked`);
+      else if (/\/hooks\/\w+\?project=/.test(tryText(file) ?? "")) add("note", "Settings", `${file} isn't plain JSON, so the hooks in it can't be checked`);
     }
   }
   for (const tool of TOOLS) for (const { file, have, missing, address, same } of look(tool, { dir, home })) {
@@ -66,12 +68,15 @@ export async function examine({ dir, port: wanted, userSettings = userSettingsPa
   // 2. Is the office open?
   const port = wanted ?? links[0]?.port ?? DEFAULT_PORT, start = `${RUN}${portFlag(port)}`;
   for (const l of links) if (l.port !== port) add("problem", l.tool.name, `It sends to port ${l.port}, and this checks the office on ${port}`, `${RUN} doctor${here} --port ${l.port}`);
-  const health = await ask(port, "/api/health"), isOffice = health?.app === "agentreins", projects = health && (await ask(port, "/api/projects", isOffice ? key : null));
-  const locked = isOffice && !Array.isArray(projects), older = !isOffice && Array.isArray(projects);
-  if (!health) add("problem", "Office", "Closed. Agents carry on, but nothing is recorded and no brake works", start);
+  const office = await health(port, key), isOffice = office?.app === "agentreins", show = { key: office?.ours ? key : null }; // the key only goes to an office that has it too
+  const projects = office && (await ask(port, "/api/projects", show));
+  const notYours = isOffice && !!key && !office.ours && office.version === version(); // an older one can't prove anything
+  const locked = isOffice && (notYours || !Array.isArray(projects)), older = !isOffice && Array.isArray(projects);
+  if (!office) add("problem", "Office", "Closed. Agents carry on, but nothing is recorded and no brake works", start);
   else if (older) add("note", "Office", `Open on port ${port}, but it's an older version, so not everything can be checked`, `Close it with Ctrl+C, then: ${start}`);
   else if (!isOffice) add("problem", "Office", `Something else is using port ${port}`, `${RUN} --port ${port + 1}   (then init with the same --port)`);
-  else if (health.version !== version()) add("note", "Office", `Open, but it runs ${health.version} and this is ${version()}`, `Close it with Ctrl+C, then: ${start}`);
+  else if (office.version !== version()) add("note", "Office", `Open, but it runs ${office.version} and this is ${version()}`, `Close it with Ctrl+C, then: ${start}`);
+  else if (notYours) add("problem", "Office", `Not yours. What answers at http://127.0.0.1:${port} doesn't have the key in your home folder, so another user or program opened it. Your agents report to it`, `${RUN} --port ${port + 1}   (then init with the same --port)`);
   else if (locked) add("note", "Office", `Open at http://127.0.0.1:${port}, but its key isn't the one in your home folder, so not everything can be checked. Did another user start it?`);
   else add("ok", "Office", `Open at http://127.0.0.1:${port}`);
 
@@ -80,7 +85,7 @@ export async function examine({ dir, port: wanted, userSettings = userSettingsPa
     const each = links.filter((l, i) => l.port === port && (found || !l.tool.hooks) && links.findIndex((m) => m.tool === l.tool && m.port === port) === i), through: string[] = [];
     for (const { tool, url } of each) {
       const agentreins_test = randomUUID(), body = JSON.stringify({ agentreins_test }); // the way this tool sends it: hooks use curl, a plugin does it itself
-      const sent = tool.hooks ? await curl(["-q", "-sf", "--noproxy", "*", "-m", "5", "--data-binary", "@-", url], body) : { out: JSON.stringify(await ask(port, url.slice(url.indexOf("/hooks/")), null, body)), code: null };
+      const sent = tool.hooks ? await curl(["-q", "-sf", "--noproxy", "*", "-m", "5", "--data-binary", "@-", url], body) : { out: JSON.stringify(await ask(port, url.slice(url.indexOf("/hooks/")), { send: body })), code: null };
       if (sent?.out.includes(agentreins_test)) through.push(tool.name);
       else add("problem", "Test event", `Didn't get through to ${url}${sent?.code ? ` (curl ended with ${sent.code})` : ""}`, "Look for a firewall or proxy that blocks 127.0.0.1");
     }
@@ -88,7 +93,7 @@ export async function examine({ dir, port: wanted, userSettings = userSettingsPa
   }
   // 4. Has a real one been heard from, and which? An older office can only say that somebody was.
   const names = new Set(links.map((l) => l.project ?? basename(dir))), known = (Array.isArray(projects) ? projects : []).filter((p: any) => names.has(p.project)), news = new Map<string, number>();
-  if (isOffice) for (const name of names) for (const [source, at] of Object.entries((await ask(port, `/api/tools?project=${encodeURIComponent(name)}`, key))?.heard ?? {})) news.set(source, Math.max(news.get(source) ?? 0, Number(at)));
+  if (isOffice) for (const name of names) for (const [source, at] of Object.entries((await ask(port, `/api/tools?project=${encodeURIComponent(name)}`, show))?.heard ?? {})) news.set(source, Math.max(news.get(source) ?? 0, Number(at)));
   const silent = TOOLS.filter((t) => links.some((l) => l.tool === t) && !news.has(t.id));
   if ((isOffice || older) && !locked && links.length) {
     const last = Math.max(0, ...known.map((p: any) => p.last_seen)), now = Date.now() / 1000, start = (tools: Tool[]) => `Start ${list(tools.map((t) => t.name), "or")} again here and give it something to do`;
@@ -117,10 +122,10 @@ export async function examine({ dir, port: wanted, userSettings = userSettingsPa
 export async function doctor(opts: DoctorOptions): Promise<boolean> {
   const checks = await examine(opts), width = Math.max(...checks.map((c) => c.what.length)) + 3;
   const color = { ok: green, note: yellow, problem: red };
-  console.log(`\n  ${bold(`agentreins ${version()}`)}  ${dim(`checking ${resolve(opts.dir)}`)}\n`);
+  console.log(`\n  ${bold(`agentreins ${version()}`)}  ${dim(`checking ${plain(resolve(opts.dir))}`)}\n`);
   for (const c of checks) {
-    console.log(`  ${color[c.state](c.state.padEnd(10))}${dim(c.what.padEnd(width))}${c.text}`);
-    if (c.fix) console.log(`  ${" ".repeat(10 + width)}${cmd(c.fix)}`);
+    console.log(`  ${color[c.state](c.state.padEnd(10))}${dim(c.what.padEnd(width))}${plain(c.text)}`); // with names of folders, projects and agents in it
+    if (c.fix) console.log(`  ${" ".repeat(10 + width)}${cmd(plain(c.fix))}`);
   }
   const problems = checks.filter((c) => c.state === "problem").length;
   const others = checks.some((c) => TOOLS.some((t) => t.name === c.what)) ? TOOLS.filter((t) => isHere(t, opts.home) && !checks.some((c) => c.what === t.name)) : [];
@@ -134,22 +139,9 @@ function curl(args: string[], input = ""): Promise<{ code: number | null; out: s
   return new Promise((done) => {
     const child = spawn("curl", args, { stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
-    child.stdout.setEncoding("utf8").on("data", (part) => (out += part));
+    child.stdout.setEncoding("utf8").on("data", (part) => { out += part; if (out.length > 1e6) child.kill(); }); // no office says that much
     child.on("error", () => done(null)).on("close", (code) => done({ code, out }));
     child.stdin.on("error", () => {}).end(input); // curl may be gone before it has read everything
-  });
-}
-
-/** Read something from the office, or send it something. Null when nobody answers, and {} for an answer that isn't an office's. */
-function ask(port: number, path: string, key: string | null = null, send?: string): Promise<any> {
-  return new Promise((done) => {
-    const req = request({ host: "127.0.0.1", port, path, method: send ? "POST" : "GET", headers: key ? { authorization: `Bearer ${key}` } : {}, agent: false, timeout: 3000 }, (res) => {
-      let body = "";
-      res.setEncoding("utf8").on("data", (part) => { body += part; if (body.length > 5e6) req.destroy(); }).on("error", () => done({})).on("close", () => {
-        try { done(res.statusCode === 200 ? JSON.parse(body) ?? {} : {}); } catch { done({}); }
-      });
-    });
-    req.on("timeout", () => req.destroy()).on("error", (err: NodeJS.ErrnoException) => done(err.code === "ECONNREFUSED" ? null : {})).end(send);
   });
 }
 

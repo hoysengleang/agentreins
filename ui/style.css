@@ -258,6 +258,7 @@ summary:hover { color: var(--ink); }
 .risks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 9px; font-weight: 600; font-size: 12.5px; }
 .risks li { display: flex; align-items: center; gap: 5px; }
 .risks .ico { color: var(--stop); }
+.ask pre + .hint { margin-top: 6px; }
 .ask .row { margin-top: 12px; }
 .ask .btn.primary, .ask .btn.danger:not(.slim) { min-width: 80px; }
 .reason { width: 100%; margin-top: 10px; }

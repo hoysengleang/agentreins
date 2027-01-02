@@ -64,7 +64,7 @@ test("editing a file is progress, so testing after each edit is not a loop", () 
     call("Edit", { file_path: "a.ts", new_string: String(i) });
     assert.equal(call("Bash", { command: "npm test" }), 1);
   }
-  for (const write of ["sed -i s/a/b/ x.ts", "cat > y.ts <<'E'\n1\nE", "echo hi >> log.txt", "git checkout -- a.ts", "mv a b"]) {
+  for (const write of ["sed -i s/a/b/ x.ts", "cat > y.ts <<'E'\n1\nE", "echo hi >> log.txt", "git checkout -- a.ts", "mv a b", "apply_patch <<'E'\n*** Begin Patch\n*** Update File: x.ts\n@@\n-1\n+2\n*** End Patch\nE"]) {
     call("Bash", { command: "npm test" });
     call("Bash", { command: write });
     assert.equal(call("Bash", { command: "npm test" }), 1, write);
@@ -342,5 +342,22 @@ test("an editor outside is known by its name, however it's written", () => {
   }
   for (const tool of ["mcp__x__rewrite_history_view", "mcp__x__update_plan", "mcp__x__credits", "mcp__removals__list"]) {
     assert.ok(play(times(12, (i) => [[tool, { n: i }, "ok"], ["Bash", { command: "npm test" }]])).includes("stop"), tool);
+  }
+});
+
+test("what stands in quotes isn't a command, and a long one is read quickly", () => {
+  const edits = (command: string) => { // an edit starts the count again
+    const w = new LoopWatch(8);
+    w.count("s:a", "Read", { file_path: "a.ts" });
+    w.count("s:a", "Bash", { command });
+    return w.count("s:a", "Read", { file_path: "a.ts" }) === 1;
+  };
+  for (const command of ["rm a.txt", `echo 'x' && rm a.txt`, `echo "a \\" b" > c.txt`, `echo it's; rm a.txt`, `echo \\" ; rm a.txt`, `grep "x" a && sed -i s/a/b/ c`]) assert.ok(edits(command), command);
+  for (const command of ["ls", `echo 'rm a.txt'`, `echo "sed -i x"`, `echo "a \\" rm b"`, `grep -n '> x' a.ts`, `git log --grep="mv a b"`]) assert.ok(!edits(command), command);
+  for (const part of [`\\"`, `"`, `'`, `\\`, `'"`, `"\\`, "sed -n ", "sed -", "x > ", ">", "cargo ", " ", "&&", "git "]) {
+    const began = performance.now();
+    edits(part.repeat(100_000));
+    const ms = performance.now() - began;
+    assert.ok(ms < 1000, `${part}: ${Math.round(ms)} ms`);
   }
 });

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2027-01-02)
 
 **Any agent can come in,** paid or on your own computer:
 
@@ -25,7 +25,14 @@
 
 - The Staff tab, for hiring sub-agents, is only there in projects that Claude Code works in. No other tool reads those files.
 - `report` tells you about `cost on` only if Claude Code worked in the project.
+- Hiring, and connecting from the page, no longer write to `/tmp` instead of your project when that lies in `/tmp`. Codex's sandbox puts an empty `.git` there while it works, and agentreins took that for a repository.
 - When the graphics card restarts, after a laptop wakes up for example, the page draws itself again. Before, the office stayed without floor and walls until you zoomed or moved it.
+
+**Were the brakes right?**
+
+- **Say whether a brake was right.** The new Brakes tab lists every time a limit, a budget or the loop brake stepped in, with Right and Wrong buttons. Advice, a question and a refusal over the same thing are one brake, so you answer once. Click again to take it back. Brakes from before this version aren't in the list.
+- **New: `npx agentreins-office report`.** One project's last 14 days (`--days`, up to 30) in a few lines: sessions, work, cost, brakes right or wrong, and the agents you stopped by hand. It only reads the history, with the office open or closed.
+- **`cargo add`, `remove`, `update`, `fmt`, `fix`, `clippy --fix` and `rustfmt` count as edits** for the loop brake, so testing after each one is no longer a loop. `--check` and `--dry-run` don't count, and neither does the same command again and again.
 
 **Fewer false alarms, and a lock:**
 
@@ -35,18 +42,23 @@
   - ticks off a plan while it reads,
   - leads a Codex team and waits for it.
 - **And it sees more real loops:** editing, testing, undoing and testing again, and the same round of up to 12 calls. Before, only rounds of up to 3 were refused.
+- **Codex can edit in the shell.** For a model it doesn't know, it edits with `apply_patch <<'EOF'` in a command. That counts as an edit now, so testing after each one is no longer refused.
 - **A tool that keeps failing is a loop,** also when the agent does other small things in between. A job that goes from 40% to 50% isn't.
 - **Advice about a call comes once,** until the agent makes progress.
 - **Ctrl+Z no longer pauses the office.** A paused office kept every agent waiting up to two minutes per call.
-- **The office page has a lock.** Before, anybody with an account on your computer could open it, read along and press Approve. The terminal now shows a link with a key; your browser remembers it, so you click it once. Lost it? Run `npx agentreins-office` again. Agents and hooks need no key, so there is nothing to connect again.
+- **The office page has a lock.** Before, anybody with an account on your computer could open it, read along and press Approve. The terminal now shows a link with a key; your browser remembers it, so you click it once. Lost it? Run `npx agentreins-office` again. Agents and hooks need no key, so there is nothing to connect again. An open page also checks that it's still your office, and not another program at the same address, before it shows its key again.
 - **An agent can't approve itself so easily.** Without the key its `curl` to the office gets nowhere, and plainly reaching for the buttons or the key is refused and shows in the history. A program that wants to can still get around that: agentreins is no sandbox.
 - **Only you can read the history file.** On a computer with more users, others could open it. Files from older versions are changed at the next start.
 
-## 0.1.8 (not released yet)
+**Harder to break.** We attacked it ourselves, and fixed what broke:
 
-- **Say whether a brake was right.** The new Brakes tab lists every time a limit, a budget or the loop brake stepped in, with Right and Wrong buttons. Advice, a question and a refusal over the same thing are one brake, so you answer once. Click again to take it back. Brakes from before this version aren't in the list.
-- **New: `npx agentreins-office report`.** One project's last 14 days (`--days`, up to 30) in a few lines: sessions, work, cost, brakes right or wrong, and the agents you stopped by hand. It only reads the history, with the office open or closed.
-- **`cargo add`, `remove`, `update`, `fmt`, `fix`, `clippy --fix` and `rustfmt` count as edits** for the loop brake, so testing after each one is no longer a loop. `--check` and `--dry-run` don't count, and neither does the same command again and again.
+- **One wrong address could close the office,** and with it every brake. A program on your computer could send it, and so could a page from `localhost` in your browser. Websites couldn't, at least in Chrome 159 and Firefox 157: these block it.
+- **A website can't click for you.** One that got you to double-click could close its window over your office under the first half, and the second half pressed Approve. Or it sent its own tab to your office while you clicked away. Now a click that changes something only counts once the page has been in front, or under your mouse, for half a second. If it comes too early, the page says so.
+- **A request shows everything the tool is called with,** not just the command: also "run this outside the sandbox", or every input of an MCP tool. Before, it was cut at 2,000 characters; now at 20,000, and it says how many are missing. Hidden characters are written out, like `‹U+202E›`.
+- **A project from somebody else can't trick it.** Links, pipes and huge files in the place of settings or agents could freeze the office or `init`. Now they're refused, and nothing is written outside the project.
+- **What an agent writes into a file stays out of the history,** also when it does that in a command, like `cat > notes.txt <<'EOF'`. Before, its first 200 characters were saved as part of the command.
+- **An agent's long or odd text** can't slow the office down, fill the history file or write into your terminal.
+- **Two offices on two ports can share one history.** Before, steps were lost when both saved at once.
 
 ## 0.1.7 (2026-12-31)
 

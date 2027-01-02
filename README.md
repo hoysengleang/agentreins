@@ -56,7 +56,7 @@ npx agentreins-office doctor
 | **Loop brake** | Same call 4 times without a new edit (a `sleep` around it doesn't make it a new one, and neither does undoing the last edit), or the same round of up to 12 calls: advice. 8 times: it raises its hand and you choose. If the office page is closed, the call is refused. | On by default. `--loop <n>`, `0` = off |
 | **Team budget** | The whole team stops when its money is spent. | `--budget 5`, or in the office |
 | **Stop** | One agent or a whole team, at its next step. | A button |
-| **Approve or deny** | The full command, plus a warning when it deletes files, installs packages, force-pushes and so on. | A button |
+| **Approve or deny** | You see everything the tool is called with, plus a warning when it deletes files, installs packages, force-pushes and so on. | A button |
 
 **Was it right?** Under **Brakes** in the office, mark each one Right or Wrong. Then see how a project went:
 
@@ -140,11 +140,11 @@ Installed it with `npm install -g agentreins-office`? Then the command is just `
 | Stored | Not stored |
 | --- | --- |
 | Time, project, session and agent ids, event type, tool name | File contents |
-| One line per event: command, path, search or URL, or the first 200 characters of a prompt | Tool output |
-| When a brake stepped in, and your Right or Wrong | |
+| One line per event, up to 200 characters: the command, path, search or URL, or the start of a prompt. For a tool it doesn't know, the first text it's given | Tool output |
+| Your answers, when a brake stepped in, and your Right or Wrong | |
 | Model, tokens and cost per agent | Account details from telemetry (dropped on arrival) |
 
-Passwords and keys in those lines are saved as `***`: in `postgres://user:***@host`, `PASSWORD=***`, `--password ***`, `mysql -p***`, `Bearer ***` and keys that start like `ghp_` or `sk-`. These are common shapes, not every secret. A request card shows the full command, so you know what you approve; it's never saved.
+What an agent types into a command is part of it, like `echo hi > a.txt`. Only a block such as `<<EOF … EOF` is left out. Passwords and keys in those lines are saved as `***`: in `postgres://user:***@host`, `PASSWORD=***`, `--password ***`, `mysql -p***`, `Bearer ***` and keys that start like `ghp_` or `sk-`. These are common shapes, not every secret. A request card shows all of it, so you know what you approve: up to 20,000 characters, and then how many are missing. Hidden characters are written out, like `‹U+202E›`. None of that is saved.
 
 One file that only you can read: `~/.agentreins/agentreins.db`. The page's key is beside it, in `key`; delete that and start the office again to lock every browser out. Events older than 30 days are deleted at startup; delete the file to clear everything. agentreins never opens the login files of your agents.
 
@@ -156,7 +156,7 @@ Codex's hooks carry no tokens, so agentreins reads them from the session logs of
 - Limits are off until you set one. They cover sub-agents, not the lead; the lead has the team budget.
 - Tried with real agents on Linux only. On Windows, Claude Code needs Git Bash (part of Git for Windows) to run the hooks.
 - Hooks are small `curl` commands, so `curl` must be installed (macOS and Windows 10+ come with it). OpenCode and Hermes get a small plugin file instead.
-- Another user of this computer can't open your office, but can still send it made-up events.
+- Another user of this computer can't open your office, but can still send it made-up events. And while it's closed, they can run a program of their own at its address, which your agents would then listen to. So don't connect agents on a computer that you share with people you don't trust.
 - An agent that plainly reaches for the office's buttons or its key is refused. That's a seat belt, not a wall: agents run as you.
 - Warnings on requests are simple pattern checks. No warning doesn't mean a command is safe.
 - Agents don't say which sub-agent started which, so nested ones sit with the same team.

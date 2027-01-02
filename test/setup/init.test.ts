@@ -154,3 +154,10 @@ test("with no known agent here, init guesses nothing and says how to connect any
   assert.throws(() => onAComputerWith(["aider"], []), /nothing is connected yet.*init --agent claude.*or codex, opencode.*run -- <its command>.*CONNECT\.md/s);
   assert.throws(() => onAComputerWith(["hermes"], []), /Hermes is on this computer too.*init --agent hermes/s);
 });
+
+test("a folder that isn't there is named, and not made", () => {
+  const dir = join(tempDir(), "typo"), file = join(tempDir(), "file");
+  writeFileSync(file, "");
+  for (const where of [dir, file]) assert.throws(() => init({ dir: where, port: 7788, shared: false, agents: ["claude"] }), (err: Error) => err.message === "there is no folder " + where);
+  assert.equal(existsSync(dir), false);
+});

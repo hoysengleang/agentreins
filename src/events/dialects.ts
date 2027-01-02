@@ -3,6 +3,7 @@
 import { basename } from "node:path";
 import { TOOLS, toolAt, toolOf } from "../tools.js";
 import { CLAUDE_HOOK_EVENTS, type CostRecord } from "./normalize.js";
+import { among, idOf, word } from "./words.js";
 
 type Raw = Record<string, any>;
 /** What the address says besides the event: /hooks/any?agent=…&project=…&session=… */
@@ -38,7 +39,7 @@ const CLAUDE_EVENTS = lower(Object.fromEntries(CLAUDE_HOOK_EVENTS.map((e) => [e,
 const EVENTS = Object.fromEntries(TOOLS.map((t) => [t.id, { ...CLAUDE_EVENTS, ...lower(t.events) }]));
 
 function fromTool(voice: string, raw: Raw): Raw | null {
-  let event = EVENTS[voice]?.[String(raw?.hook_event_name ?? raw?.event).toLowerCase()];
+  let event = among(EVENTS[voice] ?? {}, String(raw?.hook_event_name ?? raw?.event).toLowerCase());
   if (!event) return null;
   const me = raw.conversation_id ?? raw.session_id, lead = raw.calling_session_id ?? raw.parent_conversation_id;
   const isAgents = event === "SubagentStart" || event === "SubagentStop";
@@ -94,17 +95,12 @@ function usageOf(raw: Raw): Usage | undefined {
   const n = (v: unknown) => Math.max(0, num(v) ?? 0);
   const [cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens] = [raw.cost_usd, raw.input_tokens, raw.output_tokens, raw.cache_read_tokens, raw.cache_write_tokens].map(n);
   if (!cost_usd && !input_tokens && !output_tokens && !cache_read_tokens && !cache_creation_tokens) return undefined;
-  return { model: str(raw.model), cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total: raw.total === true };
+  return { model: word(raw.model), cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total: raw.total === true };
 }
 
 /** A name to show. No control or invisible characters, or one agent could pass for another. */
 const nameOf = (v: unknown) => (typeof v === "string" ? v : "").replace(/[\s\p{C}]+/gu, " ").trim().slice(0, 40).trim() || undefined;
 
-/** The page writes "session:agent", so an id can't hold a colon. */
-function idOf(v: unknown): string | undefined {
-  const id = typeof v === "string" || typeof v === "number" ? String(v).trim().replace(/[\s:]+/g, "-").slice(0, 200) : "";
-  return id || undefined;
-}
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : undefined);
 
@@ -124,7 +120,7 @@ const TOOL_NAMES: Record<string, string> = {
   todowrite: "TodoWrite", todo_write: "TodoWrite", update_todo: "TodoWrite", todo: "TodoWrite", ask_user: "AskUserQuestion", question: "AskUserQuestion",
 };
 /** The one input each of them can't do without. Also what it is when a tool's input is just a string. */
-const MAIN: Record<string, string> = {
+export const MAIN: Record<string, string> = {
   Bash: "command", PowerShell: "command", apply_patch: "command", Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path",
   Grep: "pattern", Glob: "pattern", LS: "path", WebFetch: "url", WebSearch: "query", Task: "description", Agent: "description",
 };
@@ -143,22 +139,22 @@ const KIND: Record<string, string> = { Read: "file", Write: "file", Edit: "file"
 function toolCall(name: unknown, input: unknown): { tool_name?: string; tool_input?: Raw } {
   if (typeof name !== "string" || !name.trim()) return {};
   const own = name.trim().slice(0, 100);
-  let tool = TOOL_NAMES[own.toLowerCase().replace(/^developer__/, "")] ?? own, given = parsed(input); // older Goose: developer__shell
+  let tool = among(TOOL_NAMES, own.toLowerCase().replace(/^developer__/, "")) ?? own, given = parsed(input); // older Goose: developer__shell
   if (given == null) return { tool_name: tool };
-  if (typeof given !== "object") given = { [MAIN[tool] ?? "input"]: String(given) };
+  if (typeof given !== "object") given = { [among(MAIN, tool) ?? "input"]: String(given) };
   if (Array.isArray(given)) return { tool_name: own, tool_input: { input: given } };
   const args: Raw = { ...(given as Raw) };
   if (tool === "Edit" && typeof args.patch === "string") tool = "apply_patch"; // Hermes has one tool for both
-  for (const [want, others] of Object.entries(INPUTS[KIND[tool]] ?? {})) {
+  for (const [want, others] of Object.entries(INPUTS[among(KIND, tool) ?? ""] ?? {})) {
     const found = others.find((o) => args[o] != null);
-    if (!found) continue;
-    args[want] ??= args[found];
+    if (!found || args[want] != null) continue; // with both there, nobody knows which one the tool takes: a request shows both
+    args[want] = args[found];
     delete args[found];
   }
   if (Array.isArray(args.tasks)) args.description ??= args.tasks.map((t: any) => t?.goal).filter(Boolean).join("; "); // Hermes hands off several at once
   if (Array.isArray(args.urls)) args.url ??= args.urls.join(" ");
   if (Array.isArray(args.command)) args.command = args.command.join(" ");
-  const fits = !MAIN[tool] || args[MAIN[tool]] || (tool === "LS" && !Object.keys(args).length);
+  const main = among(MAIN, tool), fits = !main || args[main] || (tool === "LS" && !Object.keys(args).length);
   return fits ? { tool_name: tool, tool_input: args } : { tool_name: own, tool_input: given as Raw };
 }
 

@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { connect, disconnect, look, onPath, overview, projectFolder } from "../../src/setup/connect.js";
 import { init, remove } from "../../src/setup/init.js";
 import { TOOLS, toolOf } from "../../src/tools.js";
-import { quiet, tempDir } from "../helpers.js";
+import { gitRepo, quiet, tempDir } from "../helpers.js";
 
 quiet();
 const write = (file: string, text: string) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
@@ -76,8 +76,8 @@ test("a file that isn't ours, or can't be read, is left alone", () => {
   assert.throws(() => connect(toolOf("gemini")!, { ...p, port: 7788 }), /hooks\.BeforeTool isn't a list/);
 });
 
-test("settings that are a link into a dotfiles folder stay a link", { skip: process.platform === "win32" }, () => {
-  const p = place(), real = join(p.home, "codex-hooks.json"), link = join(p.dir, ".codex", "hooks.json");
+test("settings that are a link to another file of the project stay a link", { skip: process.platform === "win32" }, () => {
+  const p = place(), real = join(p.dir, "agents", "codex-hooks.json"), link = join(p.dir, ".codex", "hooks.json");
   write(real, "");
   mkdirSync(dirname(link));
   symlinkSync(real, link);
@@ -85,6 +85,34 @@ test("settings that are a link into a dotfiles folder stay a link", { skip: proc
   assert.match(readFileSync(real, "utf8"), /\/hooks\/codex/);
   disconnect(toolOf("codex")!, p);
   assert.deepEqual([JSON.parse(readFileSync(real, "utf8")), existsSync(link)], [{}, true]);
+});
+
+test("a cloned project can't make us write in your own files", { skip: process.platform === "win32" }, () => {
+  const notes = '{ "agentreins": "// my notes about agentreins, with /hooks/any in them" }\n';
+  for (const tool of TOOLS.filter((t) => !t.plugin?.home)) for (const whole of [false, true]) { // one file is a link, or the whole folder
+    const p = place(), mine = join(p.home, "mine"), at = tool.hooks?.file ?? Object.values(tool.plugin!.files)[0];
+    mkdirSync(mine);
+    if (!whole) write(join(mine, "notes"), notes);
+    const link = whole ? dirname(join(p.dir, at)) : join(p.dir, at);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(whole ? mine : join(mine, "notes"), link);
+    assert.throws(() => connect(tool, { ...p, port: 7788 }), /leads out of this project, to/, `${tool.name}, ${whole}`);
+    assert.deepEqual(all(mine), whole ? [] : ["notes"], tool.name);
+    if (!whole) assert.equal(readFileSync(join(mine, "notes"), "utf8"), notes, tool.name);
+  }
+});
+
+test("a settings file that never ends, or that nobody writes to, can't hold us up", { skip: process.platform === "win32", timeout: 20_000 }, () => {
+  for (const tool of TOOLS.filter((t) => t.hooks)) for (const kind of ["pipe", "device", "huge"]) {
+    const p = place(), file = join(p.dir, tool.hooks!.file);
+    mkdirSync(dirname(file), { recursive: true });
+    if (kind === "pipe") spawnSync("mkfifo", [file]);
+    else if (kind === "device") symlinkSync("/dev/zero", file);
+    else { writeFileSync(file, "{"); truncateSync(file, 2 ** 31); }
+    assert.throws(() => connect(tool, { ...p, port: 7788 }), /isn't a plain file|far too big/, `${tool.name}, ${kind}`);
+    assert.throws(() => disconnect(tool, p), /isn't a plain file|far too big/, `${tool.name}, ${kind}`);
+    assert.equal(state(p, tool.id).connected, "no");
+  }
 });
 
 test("Hermes is connected for every project at once, and only counts when its plugin is switched on", () => {
@@ -130,12 +158,12 @@ test("a program counts as installed when it can be started", { skip: process.pla
 
 test("the page may connect a project's folder, and never your home or anything above it", () => {
   const home = tempDir(), repo = join(home, "work", "shop"), inside = join(repo, "src");
-  mkdirSync(join(repo, ".git"), { recursive: true });
-  mkdirSync(inside);
+  mkdirSync(inside, { recursive: true });
+  gitRepo(repo);
   assert.equal(projectFolder(inside, home), repo);
   assert.equal(projectFolder(join(home, "work"), home), join(home, "work"));
   for (const no of [home, home + "/", dirname(home), "/", null, join(home, "gone")]) assert.equal(projectFolder(no, home), null, String(no));
-  mkdirSync(join(home, ".git")); // a home kept in git
+  gitRepo(home); // a home kept in git
   assert.equal(projectFolder(join(home, "work"), home), join(home, "work"));
   assert.equal(basename(projectFolder(inside, home)!), "shop");
 });

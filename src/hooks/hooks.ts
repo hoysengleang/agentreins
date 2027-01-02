@@ -9,9 +9,12 @@ import { OWN, ownOffice } from "./own.js";
 import { CodexUsage } from "../events/codex-usage.js";
 import { BadEvent, translate, voiceOf, type Asked, type Usage } from "../events/dialects.js";
 import { clip, costsFromOtlp, normalizeHook, type AgentEvent } from "../events/normalize.js";
+import { folder, idOf } from "../events/words.js";
 import type { Pages } from "../server/pages.js";
 import { INTRO, VOICES, fromUser, reply, type Verdict } from "./replies.js";
+import { requestOf } from "./request.js";
 import type { Store } from "../store.js";
+import { complain } from "../term.js";
 
 /** Dollars with enough decimals that small amounts don't show as $0.00 (same rule as the page). */
 export const usd = (n: number) => "$" + n.toFixed(n >= 1 ? 2 : n >= 0.01 ? 3 : 4);
@@ -33,7 +36,7 @@ export class Hooks {
   private later = new Map<string, string[]>(); // agent -> what it should hear as soon as its tool can pass it on
   private beats = new Map<string, number>(); // agent -> when it was last heard, for those that say they're alive
   private looked = Date.now();
-  private watch = setInterval(() => this.missing(), 5000).unref();
+  private watch = setInterval(() => { try { this.missing(); } catch (err) { complain("can't tell who is gone", err); } }, 5000).unref();
   private handoffs = new Handoffs();
 
   /** Codex agents' tokens and estimated dollars, from Codex's own logs. */
@@ -61,7 +64,7 @@ export class Hooks {
     if (!ev) return null;
     const { type } = ev; // a loop changes it on the way
     // Not every tool says when a sub-agent starts. Then its first step does.
-    const announced = voice === "claude-code" || voice === "codex" || type === "agent_start" || ev.hook === "alive";
+    const announced = voice === "claude-code" || voice === "codex" || type === "agent_start" || (voice === "any" && ev.hook === "alive");
     if (ev.agent_id !== "main" && !announced && !this.store.statusOf(ev.session_id, ev.agent_id)) {
       const hello = await this.take(voice, { ...ev, type: "agent_start", hook: undefined, tool: undefined, summary: undefined }, { cwd: raw.cwd, task: raw.task }, res);
       if (hello?.do === "advise") this.keep(this.later, ev.session_id + ":" + ev.agent_id, hello.text);
@@ -91,15 +94,15 @@ export class Hooks {
 
   private async take(voice: string, ev: AgentEvent, raw: any, res: ServerResponse): Promise<Verdict | null> {
     const { hears, waits, stops } = VOICES[voice], { type } = ev, who = ev.session_id + ":" + ev.agent_id;
-    const session = this.store.session(ev.session_id), cwd = typeof raw?.cwd === "string" ? raw.cwd : null, usage: Usage | undefined = voice === "any" ? raw.usage : undefined;
-    const isNew = type === "agent_start" || (type === "prompt" && !session);
-    if (session && (ev.hook === "alive" || this.beats.has(who))) this.beats.set(who, Date.now());
+    const session = this.store.session(ev.session_id), cwd = folder(raw?.cwd), usage: Usage | undefined = voice === "any" ? raw.usage : undefined;
+    const isNew = type === "agent_start" || (type === "prompt" && !session), only = voice === "any" ? ev.hook : undefined;
+    if (session && (only === "alive" || this.beats.has(who))) this.beats.set(who, Date.now());
 
     // An own agent says what it used, or only that it's still there. Neither is a step worth a line in the history.
-    if (ev.hook === "usage" || ev.hook === "alive") {
-      if (ev.hook === "usage" && !session) this.save(ev, cwd, voice);
+    if (only === "usage" || only === "alive") {
+      if (only === "usage" && !session) this.save(ev, cwd, voice);
       if (usage) this.used(ev, usage);
-      if (ev.hook === "alive") this.store.touch(ev.session_id, ev.agent_id);
+      if (only === "alive") this.store.touch(ev.session_id, ev.agent_id);
       const stop = this.store.session(ev.session_id) ? this.stopFor(ev) : null;
       if (stop && this.store.statusOf(ev.session_id, ev.agent_id) !== "stopped") { this.save(ev, cwd, voice); this.tellLead(ev, whyItEnded(stop.text)); }
       return stop;
@@ -161,8 +164,9 @@ export class Hooks {
       if (slept) this.beats.set(who, now);
       if (slept || now - at < GONE_MS) continue;
       this.beats.delete(who);
-      const [session_id, agent_id] = who.split(":"), { source, project, ended } = this.store.session(session_id)!;
-      if (ended || !/^(running|waiting)$/.test(this.store.statusOf(session_id, agent_id) ?? "")) continue;
+      const [session_id, agent_id] = who.split(":"), session = this.store.session(session_id);
+      if (!session || session.ended || !/^(running|waiting)$/.test(this.store.statusOf(session_id, agent_id) ?? "")) continue;
+      const { source, project } = session;
       const isLead = agent_id === "main", tell = (agent_id: string, type: "stop" | "agent_stop" | "session_end") =>
         this.save({ v: 0, ts: now / 1000, source: source ?? "agentreins", project, session_id, agent_id, type, ...(type === "stop" ? {} : { summary: "Its program is gone" }) }, null);
       for (const id of isLead ? this.store.atWork(session_id).map((a) => a.agent_id) : [agent_id]) tell(id, "agent_stop"); // a lead takes its sub-agents along
@@ -259,7 +263,7 @@ export class Hooks {
     const id = done ? raw?.tool_response?.agentId : ev.type === "other" ? /<task-id>\s*([^<\s]+)/.exec(raw?.prompt)?.[1] : undefined;
     // Only Claude Code says whose report this is. For the others: everyone in the team who has ended by now.
     const ended = (key: string) => key.startsWith(ev.session_id + ":") && /^(done|stopped)$/.test(this.store.statusOf(ev.session_id, key.slice(ev.session_id.length + 1)) ?? "");
-    const from = voice === "claude-code" || id ? [`${ev.session_id}:${id}`] : /^tool_(result|error)$/.test(ev.type) ? [...this.news.keys()].filter(ended) : [];
+    const from = voice === "claude-code" || id ? [`${ev.session_id}:${idOf(id)}`] : /^tool_(result|error)$/.test(ev.type) ? [...this.news.keys()].filter(ended) : [];
     const news = from.flatMap((who) => this.news.get(who) ?? []);
     for (const who of from) this.news.delete(who);
     return news.length ? { do: "advise", text: news.join("\n") } : null;
@@ -304,9 +308,8 @@ export class Hooks {
     return { do: "deny", text: loopText(times) };
   }
 
-  private question(ev: AgentEvent, raw: any, kind: Question["kind"]): Question {
-    const preview = kind === "permission" ? previewOf(ev.tool, raw) : undefined;
-    return { kind, session_id: ev.session_id, agent_id: ev.agent_id, agent_type: ev.agent_type, project: ev.project, tool: ev.tool, detail: detailOf(raw), ...(preview ? { preview } : {}) };
+  private question({ session_id, agent_id, agent_type, project, tool, summary }: AgentEvent, raw: any, kind: Question["kind"]): Question {
+    return { kind, session_id, agent_id, agent_type, project, tool, summary, ...requestOf(tool, raw) };
   }
 
   private stoppedFromAsk(ev: AgentEvent, voice: string): Verdict {
@@ -317,17 +320,16 @@ export class Hooks {
 
   /** Someone is watching the office: hold the request so they can answer it there. */
   private async askPermission(ev: AgentEvent, raw: any, res: ServerResponse, voice: string): Promise<Verdict | null> {
-    const always = alwaysOption(raw);
-    const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "permission"), always }, res, raw.wait);
+    const question = this.question(ev, raw, "permission"), { choice, message } = await this.approvals.ask(question, res, raw.wait);
     if (choice === "none") return null;
     if (choice === "stop") return this.stoppedFromAsk(ev, voice);
     if (choice === "deny") return { do: "deny", text: message ? this.userSaid(ev, message) : "The user denied this in agentreins." };
-    return { do: "allow", always: choice === "always" ? always?.update : undefined };
+    return { do: "allow", always: choice === "always" ? question.always?.update : undefined };
   }
 
   private async askAboutLoop(ev: AgentEvent, raw: any, res: ServerResponse, voice: string): Promise<Verdict | null> {
     const times = this.loops.max;
-    const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "loop"), times }, res, raw.wait);
+    const { choice, message } = await this.approvals.ask({ ...this.question(ev, raw, "loop"), always: undefined, times }, res, raw.wait);
     if (choice === "stop") return this.stoppedFromAsk(ev, voice);
     if (choice === "allow") { this.loops.forget(ev.session_id + ":" + ev.agent_id); return null; }
     return { do: "deny", text: message ? `${this.userSaid(ev, message)}\n\n${loopText(times)}` : loopText(times) };
@@ -338,41 +340,3 @@ export class Hooks {
 const whyItEnded = (reason: string) =>
   reason === STOPPED ? "The user stopped this sub-agent in agentreins, so it ended without a report. That was the user's choice, not a failure."
     : `agentreins stopped this sub-agent, so it ended without a report. ${reason}.`;
-
-function clipPreview(text: string): string {
-  return text.length > 2000 ? text.slice(0, 1999) + "…" : text;
-}
-
-/** Live-only Edit/Write/MultiEdit content preview for approval cards (never stored in SQLite). */
-function previewOf(tool: string | undefined, raw: any): string | undefined {
-  const input = raw?.tool_input;
-  if (!input || typeof input !== "object") return undefined;
-  const diff = (e: any) => [
-    ...(typeof e?.old_string === "string" && e.old_string ? e.old_string.split("\n").map((l: string) => "- " + l) : []),
-    ...(typeof e?.new_string === "string" && e.new_string ? e.new_string.split("\n").map((l: string) => "+ " + l) : []),
-  ].join("\n");
-  if (tool === "Edit") return clipPreview(diff(input)) || undefined;
-  if (tool === "MultiEdit" && Array.isArray(input.edits)) return clipPreview(input.edits.map(diff).filter(Boolean).join("\n---\n")) || undefined;
-  if (tool === "Write" && typeof input.content === "string" && input.content) return clipPreview(input.content);
-  return undefined;
-}
-
-/** What the user is being asked about, in full (not clipped like the stored summary). */
-function detailOf(raw: any): string {
-  const input = raw?.tool_input;
-  if (!input || typeof input !== "object") return "";
-  const main = input.command ?? input.file_path ?? input.url ?? input.query ?? input.pattern;
-  const text = typeof main === "string" ? main : JSON.stringify(input);
-  return clipPreview(text);
-}
-
-/** The tool's own "always allow" suggestion for this request, if it offers one. */
-function alwaysOption(raw: any): Question["always"] {
-  if (raw?.always) return { label: String(raw.always).slice(0, 200), update: true };
-  const s = Array.isArray(raw?.permission_suggestions)
-    ? raw.permission_suggestions.find((p: any) => p?.type === "addRules" && p?.behavior === "allow" && Array.isArray(p.rules))
-    : undefined;
-  if (!s) return undefined;
-  const label = s.rules.map((r: any) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : String(r.toolName))).join(", ");
-  return { label, update: s };
-}

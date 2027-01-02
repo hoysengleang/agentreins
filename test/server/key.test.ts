@@ -15,8 +15,9 @@ test("the office makes a key once, for your eyes only", () => {
   assert.notEqual(officeKey(tempDir()), key);
   if (process.platform !== "win32") {
     chmodSync(file, 0o644);
+    chmodSync(join(home, ".agentreins"), 0o777);
     assert.equal(officeKey(home), key);
-    assert.deepEqual([statSync(file).mode & 0o777, statSync(join(home, ".agentreins")).mode & 0o777], [0o600, 0o700]);
+    assert.deepEqual([statSync(file).mode & 0o777, statSync(join(home, ".agentreins")).mode & 0o777], [0o600, 0o700], "also when they were open to everyone");
   }
   writeFileSync(file, "\n"); // an empty file is no key
   assert.match(officeKey(home), /^[\w-]{22}$/);

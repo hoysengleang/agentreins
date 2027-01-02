@@ -12,7 +12,7 @@ function office() {
   const say = (event: string, more: object = {}) => hooks.handle("any", Buffer.from(JSON.stringify({ event, agent: "bot", project: "p", session: "s", ...more })), {}, {} as any);
   const start = Date.now();
   return {
-    say, store,
+    say, store, hooks,
     /** Look for missing agents, `seconds` after the start. */
     at: (seconds: number) => hooks.missing(start + seconds * 1000),
     said: () => (store.project("p", 50).events as any[]).map((e) => [e.agent_id, e.type, e.summary]).reverse(),
@@ -52,5 +52,17 @@ test("who never says it's alive is not missed, and neither is anyone after this 
     assert.equal(o.status(), "running", "nobody could say anything while the computer slept");
     o.at(3610); o.at(3625);
     assert.equal(o.status(), "idle", "but it had 20 seconds since");
+  } finally { o.close(); }
+});
+
+test("only an own agent can say it's alive, and looking for the missing survives whatever is in the list", async () => {
+  const o = office(), claude = (hook_event_name: string) => o.hooks.handle("claude", Buffer.from(JSON.stringify({ session_id: "a:b", hook_event_name, cwd: "/tmp/p" })), {}, {} as any);
+  try {
+    await claude("UserPromptSubmit");
+    await claude("alive");
+    await claude("usage");
+    o.at(15); o.at(30); o.at(45);
+    assert.equal(o.store.statusOf("a-b", "main"), "running", "nobody missed it");
+    assert.deepEqual((o.store.project("p", 50).events as any[]).map((e) => e.type).reverse(), ["prompt", "other", "other"], "those were ordinary events");
   } finally { o.close(); }
 });

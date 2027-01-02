@@ -129,7 +129,7 @@ Send what you have. The loop brake and limits need `tool_call`, budgets need `co
 | `input` | An object, or just the command, file or address | |
 | `call` | An id for this call | Fine, unless several run at once |
 | `wait` | Seconds you can wait for the user. `0`: only show the question | As long as the office waits (90) |
-| `always` | With `permission`: what "Always allow" would allow | No such button |
+| `always` | With `permission`: what "Always allow" would allow, up to 1,000 characters | No such button |
 | `model`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | What one request used. They fit in every event | |
 | `total` | `true`: these numbers are the total so far, not one request | One request |
 
@@ -151,4 +151,6 @@ Send what you have. The loop brake and limits need `tool_call`, budgets need `co
 - **Take your time:** give `tool_call` and `permission` up to 120 seconds. The user may be reading the question.
 - **`alive`** makes Stop work while your model is thinking. Send it from a timer, or not at all: whoever has sent one and is then silent for 20 seconds counts as gone.
 - **Something is wrong with an event:** you get status 400 and read what, like `{"do": "continue", "error": "\"tool_call\" needs \"tool\", …"}`.
+- **Names and ids:** keep names under 100 characters and ids under 200. The rest is cut off.
+- **What the user sees** before they press Approve is your whole `input`, up to 20,000 characters.
 - **What the office keeps:** one line per event, up to 200 characters. [More](../README.md#what-it-stores)

@@ -1,8 +1,10 @@
 // The commands `init` and `remove`: connect a project's agent tools to the office, or disconnect them, and say what was done.
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { TOOLS, toolOf, type Tool } from "../tools.js";
+import { plain } from "../events/words.js";
 import { bold, cmd, dim, GUIDE, list, portFlag, rows, RUN, yellow } from "../term.js";
 import { connect, disconnect, isHere, look, onPath, type Done } from "./connect.js";
 
@@ -36,13 +38,14 @@ function short(file: string, dir: string, home = homedir()): string {
 /** Add agentreins to a project, for the tools you name or for every one that's here. Leaves every other setting and hook alone. */
 export function init(opts: InitOptions): void {
   const dir = resolve(opts.dir), asked = named(opts), here = asked ? [] : TOOLS.filter((t) => isHere(t, opts.home)), done: [Tool, Done][] = [], failed: string[] = [];
-  const project = opts.project ?? basename(dir), flag = portFlag(opts.port), everywhere = here.filter((t) => t.plugin?.home); // these change all your projects at once, so they have to be asked for
+  const project = plain(opts.project ?? basename(dir)), flag = portFlag(opts.port), everywhere = here.filter((t) => t.plugin?.home); // these change all your projects at once, so they have to be asked for
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`there is no folder ${plain(dir)}`);
   const tools = asked ?? here.filter((t) => !everywhere.includes(t)), more = everywhere.map((t) => `${t.name} is on this computer too. That one works for all your projects at once: ${cmd(`${RUN} init --agent ${t.command}${flag}`)}`);
   if (!tools.length) throw new Error("found no agent it knows by name on this computer, so nothing is connected yet.\n\n" + [
     ...more, `Connect one anyway: ${cmd(`${RUN} init --agent ${TOOLS[0].command}${flag}`)}   (or ${list(TOOLS.slice(1).map((t) => t.command), "or")})`,
     `Any other agent, local or paid: ${cmd(`${RUN} run -- <its command>`)}`, `Your own: ${GUIDE}`].map((line) => `  ${line}`).join("\n"));
   for (const tool of tools) {
-    try { done.push([tool, connect(tool, opts)]); } catch (err) { failed.push((err as Error).message); }
+    try { done.push([tool, connect(tool, opts)]); } catch (err) { failed.push(plain((err as Error).message)); }
   }
   const hooks = done.filter(([tool]) => tool.hooks);
   if (hooks.length && spawnSync("curl", ["--version"]).error) console.warn(`agentreins needs curl to hear from ${list(hooks.map(([t]) => t.name))}, and it isn't installed. Install it, then start your agents again.`);
@@ -77,7 +80,7 @@ export function remove(opts: Pick<InitOptions, "dir" | "shared" | "codex" | "age
   const dir = resolve(opts.dir), tools = named(opts) ?? TOOLS.filter((t) => !t.plugin?.home && (!opts.shared || t.hooks?.shared)), failed: string[] = [];
   const gone: [string, string][] = [];
   for (const tool of tools) {
-    try { gone.push(...disconnect(tool, opts).slice(-1).map((file): [string, string] => [tool.name, short(file, dir, opts.home)])); } catch (err) { failed.push((err as Error).message); }
+    try { gone.push(...disconnect(tool, opts).slice(-1).map((file): [string, string] => [tool.name, short(file, dir, opts.home)])); } catch (err) { failed.push(plain((err as Error).message)); }
   }
   const everywhere = gone.length && gone.every(([name]) => TOOLS.some((t) => t.name === name && t.plugin?.home));
   if (gone.length) { console.log(`\n  ${bold(`Removed agentreins from ${everywhere ? `${list(gone.map(([name]) => name))}, for all your projects` : basename(dir)}`)}\n`); rows(gone); console.log(); }

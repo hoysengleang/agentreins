@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
+import { visible } from "../../ui/lib/visible.js";
 import { STATUS, activityOf, brakeText, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
 import { appendEvents, lanesOf, officeAt } from "../../ui/timeline/replay.js";
 import { QUIET_AFTER, Store } from "../../src/store.js";
@@ -67,6 +68,38 @@ test("everyday commands don't get one", () => {
   }
   assert.deepEqual(cautions("Read", "src/rm -rf notes.md"), []); // command patterns are for commands only
   assert.deepEqual(cautions(undefined, undefined), []);
+});
+
+test("what a command is called with counts too", () => {
+  assert.deepEqual(cautions("Bash", "npm test", "timeout: 5\ndangerouslyDisableSandbox: true"), ["Runs outside the sandbox"]);
+  assert.deepEqual(cautions("Bash", "npm test", "dangerouslyDisableSandbox: false"), []);
+  assert.deepEqual(cautions("mcp__fs__copy", "from: a", "to: /home/a/.ssh/config"), ["Touches .ssh"]);
+});
+
+test("a command of any length is looked through quickly", () => {
+  for (const part of ["curl ", "scp x", "rsync x ", "git push ", "git commit ", "find ", "docker compose down ", "docker compose ", "docker system prune ", "curl x | ", "curl |", "sh ", "rm ", ";", "git  ", "mysqladmin ", "redis-cli ", "a.", "..", "= ", "git\t"]) {
+    const long = part.repeat(Math.ceil(20_000 / part.length)).slice(0, 20_000), began = performance.now(); // the most a card shows
+    cautions("Bash", long, long);
+    const ms = performance.now() - began;
+    assert.ok(ms < 500, `${part}: ${Math.round(ms)} ms`);
+  }
+});
+
+test("what you read on a request is what you approve: hidden characters are written out", () => {
+  const cases: [string, string][] = [
+    ["ls -la\n\tcd src", "ls -la\n\tcd src"],
+    ["a\r\nb\rc", "a\nb‹U+000D›c"],
+    ["echo \u202egnp.exe", "echo ‹U+202E›gnp.exe"],
+    ["rm\u200b -rf", "rm‹U+200B› -rf"],
+    ["so\u00adft fil\u3164ler", "so‹U+00AD›ft fil‹U+3164›ler"],
+    ["\u001b[8mhidden", "‹U+001B›[8mhidden"],
+    ["ok\u{e0061}\u{e0062}", "ok‹U+E0061›‹U+E0062›"],
+    ["// harmless\u2028evil()", "// harmless‹U+2028›evil()"],
+    ["שלום\u202eabc", "שלום‹U+202E›abc"],
+    ["", ""],
+  ];
+  for (const [text, shown] of cases) assert.equal(visible(text), shown);
+  for (const text of ["👩‍💻 ❤️ 🇰🇭", "ខ្មែរ\u200bភាសា", "می\u200cخواهم", "naïve – “quoted”"]) assert.equal(visible(text), text, "these need theirs");
 });
 
 test("every sub-agent in a team gets its own first name and keeps it", () => {

@@ -11,13 +11,15 @@ import { DEFAULT_LOOP, NO_LIMITS, describeLimits, type Limits } from "../hooks/g
 import { Hooks, usd } from "../hooks/hooks.js";
 import { nothing } from "../hooks/replies.js";
 import { MAX_BODY, readBody, readJson, sendJson, sendText } from "./http.js";
-import { sameKey } from "./key.js";
+import { proofOf, sameKey } from "./key.js";
+import { isOfficeOf } from "./ask.js";
 import { BadEvent } from "../events/dialects.js";
 import { decodeOtlpLogs } from "../events/otlp-proto.js";
+import { plain } from "../events/words.js";
 import { Pages } from "./pages.js";
 import { Store, QUIET_AFTER } from "../store.js";
 import { DOORS, toolOf } from "../tools.js";
-import { bold, cmd, dim, green, GUIDE, portFlag, rows, RUN, version } from "../term.js";
+import { bold, cmd, complain, dim, green, GUIDE, portFlag, rows, RUN, version } from "../term.js";
 
 export type ServerOptions = {
   port: number; host: string; dbPath: string; defaultBudget: number | null;
@@ -79,13 +81,13 @@ export function startServer(opts: ServerOptions) {
     sameKey(/^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? (url.pathname === "/stream" ? url.searchParams.get("key") : null) ?? "", opts.key);
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-
     // Only answer requests addressed to this machine by name, which blocks DNS-rebinding pages.
     if (!allowedHosts.has(req.headers.host ?? "")) return sendText(res, 403, "forbidden host");
     // Browsers say which site a request comes from. Only the office's own page may talk to us; curl sends no Origin.
     const origin = req.headers.origin;
     if (origin && !allowedHosts.has(origin.replace(/^https?:\/\//, ""))) return sendText(res, 403, "forbidden origin");
+    if (!URL.canParse(req.url ?? "", "http://localhost")) return sendText(res, 400, "bad address"); // "//" isn't one
+    const url = new URL(req.url!, "http://localhost");
 
     try {
       if (req.method === "GET") return get(url, req, res);
@@ -102,7 +104,7 @@ export function startServer(opts: ServerOptions) {
       }
       sendText(res, 404, "not found");
     } catch (err) {
-      console.error("agentreins:", err);
+      console.error("agentreins:", ((err as Error).stack ?? String(err)).split("\n").map(plain).join("\n"));
       if (!res.headersSent) sendText(res, 500, "error");
     }
   });
@@ -111,7 +113,10 @@ export function startServer(opts: ServerOptions) {
   function get(url: URL, req: IncomingMessage, res: ServerResponse): void {
     const q = url.searchParams, file = ui.get(url.pathname);
     if (file) return void res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", ...PAGE_SAFETY }).end(file.body);
-    if (url.pathname === "/api/health") return sendJson(res, 200, { app: "agentreins", version: version() });
+    if (url.pathname === "/api/health") {
+      const nonce = q.get("nonce");
+      return sendJson(res, 200, { app: "agentreins", version: version(), ...(nonce ? { proof: proofOf(opts.key, opts.port, nonce) } : {}) });
+    }
     if (!hasKey(req, url)) return sendText(res, 401, LOCKED);
     switch (url.pathname) {
       case "/stream": return pages.add(res);
@@ -148,7 +153,7 @@ export function startServer(opts: ServerOptions) {
     } catch (err) {
       // Still "continue": a mistake in what an agent tells us may never keep it from its work.
       if (err instanceof BadEvent) return sendJson(res, 400, { do: "continue", error: err.message, guide: GUIDE });
-      console.error("agentreins: bad hook input:", (err as Error).message);
+      complain("bad hook input", err);
     }
     answer ??= nothing(door);
     if (answer) sendJson(res, 200, answer);
@@ -165,10 +170,10 @@ export function startServer(opts: ServerOptions) {
         if (req.headers["content-encoding"] === "gzip") body = await gunzipAsync(body, { maxOutputLength: MAX_BODY });
         hooks.costs(protobuf ? decodeOtlpLogs(body) : JSON.parse(body.toString("utf8") || "{}"));
       } catch (err) {
-        console.error("agentreins: bad telemetry:", (err as Error).message);
+        complain("bad telemetry", err);
       }
     } else {
-      if (!warnedFormat) console.warn(`agentreins: ignoring telemetry sent as ${type}; use http/json or http/protobuf.`);
+      if (!warnedFormat) console.warn(`agentreins: ignoring telemetry sent as ${plain(type).slice(0, 100)}; use http/json or http/protobuf.`);
       warnedFormat = true;
       req.resume();
     }
@@ -253,12 +258,12 @@ export function startServer(opts: ServerOptions) {
   /** The address with the key in it, but only for a person at a terminal: a program that starts the office, like an agent, gets it without. */
   const link = (to: NodeJS.WriteStream) => cmd(to.isTTY ? `${home}/#key=${opts.key}` : home);
 
-  server.on("error", (err: NodeJS.ErrnoException) => {
-    if (err.code === "EADDRINUSE") {
-      console.error(`agentreins: port ${opts.port} is busy. If the office is already open, it's at ${link(process.stderr)}\nTo use another port, add --port and a number.`);
-      process.exit(1);
-    }
-    throw err;
+  server.on("error", async (err: NodeJS.ErrnoException) => {
+    if (server.listening) return complain("can't take a connection", err); // it's open already, and the others go on
+    if (err.code !== "EADDRINUSE") complain(`can't open the office on port ${opts.port}`, err);
+    else if (await isOfficeOf(opts.key, opts.port)) console.error(`agentreins: the office is already open, at ${link(process.stderr)}\nTo open another one, add --port and a number.`);
+    else console.error(`agentreins: another program is using port ${opts.port}. To use another port, add --port and a number.`); // no link: it would hand your key to that program
+    process.exit(1);
   });
 
   server.listen(opts.port, opts.host, () => {

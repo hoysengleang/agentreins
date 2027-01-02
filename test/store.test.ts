@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Store } from "../src/store.js";
@@ -291,4 +293,21 @@ test("only you can read the history, also one from an older version", { skip: pr
   assert.equal(rights(dirname(path)), "700");
   chmodSync(path, 0o644);
   check(open());
+});
+
+test("two offices can share one history: the second waits its turn, and loses nothing", async () => {
+  const path = join(tempDir(), "history.db"), s = new Store(path);
+  s.record(ev("prompt"), null);
+  // Another office that's in the middle of saving something.
+  const other = spawn(process.execPath, ["--no-warnings", "-e", `
+    const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(path)});
+    db.exec("BEGIN IMMEDIATE; UPDATE sessions SET last_seen = last_seen + 1");
+    console.log("saving");
+    setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
+  `], { stdio: ["ignore", "pipe", "inherit"] });
+  await once(other.stdout, "data");
+  s.record(ev("tool_call", { tool: "Bash" }), null);
+  assert.equal(s.project("shop").events.length, 2);
+  await once(other, "close");
+  s.close();
 });

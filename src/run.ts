@@ -6,6 +6,7 @@ import { request } from "node:http";
 import { constants } from "node:os";
 import { basename, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { plain } from "./events/words.js";
 import { cmd, dim, portFlag, RUN } from "./term.js";
 import { TOOLS } from "./tools.js";
 
@@ -52,7 +53,7 @@ export async function run({ command, port, name = nameOf(command), project = bas
   const code = await ended;
   await ending;
   process.off("SIGINT", ignore).off("SIGTERM", stop).off("SIGHUP", stop);
-  if (reason) say(reason);
+  if (reason) say(plain(reason));
   if (seen) { await tell("turn_end"); await tell("session_end", code ? { text: `Ended with code ${code}` } : {}); }
   return code;
 }

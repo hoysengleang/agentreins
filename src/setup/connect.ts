@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { DOORS, TOOLS, type Tool } from "../tools.js";
 import { rootOf } from "./agents.js";
-import { writeAtomic, writeJsonAtomic } from "./files.js";
+import { readSettings, readText, stayInside, tryText, writeAtomic, writeJsonAtomic } from "./files.js";
 
 export type Place = {
   /** The project's folder. */
@@ -41,16 +41,6 @@ function hookFor({ hooks }: Tool, means: string, url: string): any {
   return hooks!.hook(`curl -q -sf --noproxy "*" -m ${Math.max(1, seconds - 1)} --data-binary @- "${url}" || ${hooks!.nothing ? "echo " + hooks!.nothing : "exit 0"}`, seconds);
 }
 
-export function readSettings(file: string): any {
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  if (!text.trim()) return {};
-  try {
-    const settings = JSON.parse(text);
-    if (typeof settings === "object" && settings && !Array.isArray(settings)) return settings;
-  } catch { /* said below */ }
-  throw new Error(`${file} is not valid JSON${/^\s*\/[/*]/m.test(text) ? " (it has comments in it)" : ""}. Fix it first; agentreins won't overwrite it.`);
-}
-
 /** The hooks of one event. In most tools they stand in groups, each with a matcher. */
 const hooksIn = (list: any, flat?: boolean): any[] => (!Array.isArray(list) ? [] : flat ? list : list.flatMap((g) => (Array.isArray(g?.hooks) ? g.hooks : [])));
 
@@ -61,8 +51,8 @@ function baseOf({ plugin }: Tool, { dir, home }: Place): string {
 }
 const pluginFiles = (tool: Tool, base: string): [from: string, file: string][] => Object.entries(tool.plugin?.files ?? {}).map(([from, to]) => [from, join(base, to)]);
 const pluginText = (from: string, url: string) => readFileSync(new URL("../../connectors/" + from, import.meta.url), "utf8").replace(OFFICE, () => url);
-const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : null);
-const isOurFile = (text: string | null) => text !== null && /agentreins/i.test(text);
+/** Each of ours starts with our name. A file of yours may well mention it further on. */
+const isOurFile = (text: string | null) => text !== null && /agentreins/i.test(text.slice(0, 100));
 
 const settingsFile = ({ hooks }: Tool, { dir, shared }: Place) => join(resolve(dir), (shared && hooks!.shared) || hooks!.file);
 /** Every settings file that can hold this tool's hooks for a project, the one that counts most first. A tool also looks at the top of a repo. */
@@ -75,7 +65,7 @@ export type Done = { /** Every file that now holds a part of the connection. */ 
 
 /** Connect one tool. Leaves every other setting and hook alone, and doesn't touch a file that's already right. */
 export function connect(tool: Tool, place: Place & { port: number; project?: string }): Done {
-  const { hooks: kind, plugin } = tool, done: Done = { files: [], added: 0, updated: 0 };
+  const { hooks: kind, plugin } = tool, done: Done = { files: [], added: 0, updated: 0 }, project = projectFolder(resolve(place.dir), place.home) ?? resolve(place.dir);
   const name = plugin?.home ? null : `project=${encodeURIComponent(place.project ?? basename(resolve(place.dir)))}`;
   const url = `http://127.0.0.1:${place.port}/hooks/${tool.door}?` + (kind ? [name] : [`agent=${tool.id}`, name]).filter(Boolean).join("&");
 
@@ -94,15 +84,16 @@ export function connect(tool: Tool, place: Place & { port: number; project?: str
       }
       if (!ours.length) { list.push(kind.flat ? want : { hooks: [want] }); added++; }
     }
-    if (added || updated) writeJsonAtomic(file, settings);
+    if (added || updated) { stayInside(project, file); writeJsonAtomic(file, settings); }
     done.files.push(file);
     Object.assign(done, { added, updated });
   }
   for (const [from, file] of pluginFiles(tool, baseOf(tool, place))) {
-    const want = pluginText(from, url), have = read(file);
+    const want = pluginText(from, url), have = readText(file);
     done.files.push(file);
     if (have === want) continue;
     if (have !== null && !isOurFile(have)) throw new Error(`${file} is somebody else's. Move it first; agentreins won't overwrite it.`);
+    if (!plugin!.home) stayInside(project, file); // in your home, the links are your own
     writeAtomic(file, want);
     if (have === null) done.added++; else done.updated++;
   }
@@ -129,7 +120,7 @@ export function disconnect(tool: Tool, place: Place): string[] {
     }
   }
   for (const [, file] of pluginFiles(tool, base)) {
-    if (!isOurFile(read(file))) continue;
+    if (!isOurFile(tryText(file))) continue;
     if (basename(dirname(file)) === "agentreins") rmSync(join(dirname(file), "__pycache__"), { recursive: true, force: true }); // Python's copies of our file
     take(file, base);
     files.push(file);
@@ -163,7 +154,7 @@ function addressIn(text: string): Found["address"] {
 
 /** What stands of ours for one tool in this project. Empty if it isn't connected; a file that can't be read counts as not. */
 export function look(tool: Tool, place: Place): Found[] {
-  const found: Found[] = [], files = (base: string) => pluginFiles(tool, base).map(([from, file]) => ({ from, file, text: read(file) }));
+  const found: Found[] = [], files = (base: string) => pluginFiles(tool, base).map(([from, file]) => ({ from, file, text: tryText(file) }));
   for (const file of settingsFiles(tool, place.dir)) {
     let hooks: any;
     try { hooks = readSettings(file).hooks ?? {}; } catch { continue; }
@@ -189,7 +180,7 @@ export function look(tool: Tool, place: Place): Found[] {
 /** Whether a plugin that has to be switched on is. Null for all the others. */
 export function switchedOn(tool: Tool, place: Place): boolean | null {
   const on = tool.plugin?.on;
-  return on ? on.is(read(join(baseOf(tool, place), on.file)) ?? "") : null;
+  return on ? on.is(tryText(join(baseOf(tool, place), on.file)) ?? "") : null;
 }
 
 /** Is this program on this computer? Only looks for it, and never starts it. */

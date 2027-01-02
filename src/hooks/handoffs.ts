@@ -1,5 +1,6 @@
 // Which task each sub-agent was given. Hooks say what a lead handed off and, separately, who started; this joins the two.
 import type { AgentEvent } from "../events/normalize.js";
+import { idOf, word } from "../events/words.js";
 
 type Handoff = { id: string | undefined; type: string; task: string };
 
@@ -31,16 +32,16 @@ export class Handoffs {
     }
 
     if (!HANDS_OFF.test(ev.tool ?? "") || !ev.summary) return null;
-    const id = typeof raw?.tool_use_id === "string" ? raw.tool_use_id : undefined;
+    const id = idOf(raw?.tool_use_id);
     if (ev.type === "tool_call") {
-      if (ev.decision !== "deny" && ev.decision !== "stop") this.open.set(session_id, [...open, { id, type: raw?.tool_input?.subagent_type ?? "general-purpose", task: ev.summary }].slice(-50));
+      if (ev.decision !== "deny" && ev.decision !== "stop") this.open.set(session_id, [...open, { id, type: word(raw?.tool_input?.subagent_type) ?? "general-purpose", task: ev.summary }].slice(-50));
       return null;
     }
     if (ev.type !== "tool_result" && ev.type !== "tool_error") return null;
     if (id) this.close(session_id, (x) => x.id === id);
     // the result names the agent: at once for one in the background, at the end for one its lead waits for
-    const agent_id = raw?.tool_response?.agentId;
-    if (typeof agent_id !== "string") return null;
+    const agent_id = idOf(raw?.tool_response?.agentId);
+    if (!agent_id) return null;
     this.known.set(session_id + ":" + agent_id, ev.summary);
     if (this.known.size > MAX_KNOWN) this.known.delete(this.known.keys().next().value!);
     return { agent_id, task: ev.summary };

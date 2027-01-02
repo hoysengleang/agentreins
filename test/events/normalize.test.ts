@@ -59,6 +59,15 @@ test("summary is the command or path, relative to the project", () => {
   assert.equal(summarize({ tool_input: "not an object" }), undefined);
 });
 
+test("what stands in a file never gets into the summary, whichever way an agent writes it", () => {
+  const bash = (command: string) => summarize({ tool_name: "Bash", tool_input: { command } }), patch = (command: string) => summarize({ tool_name: "apply_patch", tool_input: { command } });
+  assert.equal(bash("cat > a.txt <<'EOF'\nsecret\nEOF\nnpm test"), "cat > a.txt <<'EOF' … EOF npm test");
+  assert.equal(bash("apply_patch <<'EOF'\n*** Begin Patch\n+secret\n*** End Patch\nEOF"), "apply_patch <<'EOF' … EOF");
+  assert.equal(patch("*** Begin Patch\n*** Update File: a.ts\n+secret\n*** Add File: b.ts\n++ secret\n*** End Patch"), "a.ts, b.ts");
+  assert.equal(patch("--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+secret"), "src/a.ts");
+  assert.equal(patch("some other way to write a patch: secret"), undefined);
+});
+
 test("summary is clipped to one 200-character line", () => {
   const s = summarize({ tool_input: { command: "a".repeat(500) } })!;
   assert.equal(s.length, 200);

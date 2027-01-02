@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,13 @@ process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 /** A fresh temp folder, deleted when the test process exits. */
 export function tempDir(): string {
   return mkdtempSync(join(root, "t-"));
+}
+
+/** Makes a folder a git repository, as far as agentreins looks. */
+export function gitRepo(dir: string): string {
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
+  return dir;
 }
 
 /** Silence the CLI's console output for the rest of the test file. */

@@ -180,6 +180,9 @@ CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, last_seen);
 CREATE INDEX IF NOT EXISTS agents_id ON agents(agent_id);
 `;
 
+/** How long to wait for another office that's just saving something. That takes about a millisecond, and agents wait along. */
+const BUSY_MS = 1000;
+
 /** Days of event history to keep. Sessions and agent totals are kept. */
 const RETENTION_DAYS = 30;
 
@@ -209,8 +212,8 @@ export class Store {
     this.defaultBudget = opts.defaultBudget ?? null;
     this.defaultLimits = opts.defaultLimits ?? NO_LIMITS;
     // Every hook waits for its event to be saved, so saving has to be quick. With NORMAL a power cut can lose the
-    // last few events, but never damages the file.
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    // last few events, but never damages the file. Another office on another port may be writing to the same history.
+    this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;`);
     this.migrate();
     for (const table of ["events", "brakes"]) this.sql(`DELETE FROM ${table} WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
   }
@@ -224,7 +227,7 @@ export class Store {
 
   /** Run several writes as one, which is both safer and several times faster. */
   private together<T>(work: () => T): T {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE"); // take the turn to write now: after reading first, SQLite refuses at once instead of waiting
     try {
       const result = work();
       this.db.exec("COMMIT");

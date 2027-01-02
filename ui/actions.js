@@ -3,6 +3,7 @@ import { unlock } from "./panels/lock.js";
 import { LIMITS } from "./lib/labels.js";
 import { baseLook } from "./office/people.js";
 import { $ } from "./lib/dom.js";
+import { presence } from "./lib/meant.js";
 import { save, state, find } from "./state.js";
 import { api } from "./api.js";
 import { office } from "./stage.js";
@@ -94,14 +95,31 @@ async function connectNow(el, ids, on) {
   await connectTools(ids, on, loadTools).catch(fail);
 }
 
+/** These change something, and so do forms: the click has to be meant for this page. */
+const CHANGES = /^(decide|stop|unstop|dismiss|budgetClear|mark|connectTool|connectAll)$/;
+const here = presence();
+let pressed = true, clicked = true; // did the last press count, and the last click?
+addEventListener("pageshow", here.start); // also when you come back to it
+addEventListener("focus", here.front);
+addEventListener("blur", here.behind);
+addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") here.over(); }, { passive: true });
+document.documentElement.addEventListener("pointerleave", here.left);
+addEventListener("pointerdown", () => { pressed = here.press(); }, { capture: true });
+const notYet = () => toast("You only just got here, so that click didn't count. Click again if you mean it.");
+
 document.addEventListener("click", (e) => {
+  clicked = pressed || !e.detail; // 0: from the keyboard
+  pressed = true;
   if (e.target === $("connect")) return $("connect").close(); // beside the window
   const el = e.target.closest?.("[data-act]");
-  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el, e);
+  if (!el || el.disabled) return;
+  if (!clicked && CHANGES.test(el.dataset.act)) return notYet();
+  ACTIONS[el.dataset.act]?.(el, e);
 });
 
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!clicked) return notYet();
   const form = e.target, data = new FormData(form);
   if (form.dataset.form === "unlock") unlock(form, String(data.get("key")));
   else if (form.dataset.form === "budget") {

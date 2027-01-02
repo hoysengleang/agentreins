@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { STOPPED } from "./hooks/approvals.js";
 import { usd } from "./hooks/hooks.js";
 import { BRAKES, type BrakeRow } from "./store.js";
+import { plain } from "./events/words.js";
 import { bold, cmd, dim, green, rows, RUN } from "./term.js";
 
 export type Report = {
@@ -66,8 +67,6 @@ function projectOf(dbPath: string, dir: string, name?: string): { project?: stri
   });
 }
 
-/** Agents wrote these words, so they mustn't be able to steer the terminal. */
-const plain = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, " ");
 const count = (n: number, thing: string) => `${n.toLocaleString("en-US")} ${thing}${n === 1 ? "" : "s"}`;
 const lasted = (s: number) => (s < 60 ? "under a minute" : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m`);
 const marks = (list: BrakeRow[]) => `${list.length}: ` +

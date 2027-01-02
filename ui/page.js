@@ -223,7 +223,7 @@ export function toast(text) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6000);
 }
 
-export const fail = (err) => { if (err.locked) return renderLock(); console.error(err); toast(err.message); };
+export const fail = (err) => { if (err.locked) return renderLock(err.stranger); console.error(err); toast(err.message); };
 
 export async function act(el, path, body) {
   el.disabled = true;

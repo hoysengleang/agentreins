@@ -89,11 +89,10 @@ const INSIDE = /^(Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Noteboo
 const WRITING_OUTSIDE = /(?:^|[^a-z])(?:write|edit|replace|insert|append|patch|apply|create|delete|remove|rename|move)/i;
 const WRITING = /^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/;
 const SHELL = /^(Bash|PowerShell)$/;
-/** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. */
-const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+)*-i|\b(tee|mv|cp|rm|patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
+/** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. Codex edits with apply_patch in the shell when it doesn't know the model. */
+const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+){0,9}-i|\b(tee|mv|cp|rm|patch|apply_patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
 /** The same for Rust: `cargo add` and `cargo fmt` change files without a redirect. The bounds keep a huge command quick. */
 const WRITING_CARGO = /\b(?:cargo\s+(?:[+-]\S+\s+){0,3}(?:add|remove|rm|update|fix|fmt|clippy\b(?=[^\n;&|]{0,200}--fix\b))|rustfmt)\b(?![^\n;&|]{0,200}--(?:check|dry-run)\b)/;
-const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
 /** How many recent calls are looked at, per repeat allowed, whatever else happens in between. */
 const WINDOW = 3;
 /** A longer circle only counts when it's exact: the same calls in the same order, up to this many. */
@@ -183,8 +182,26 @@ function keyOf(tool: string, input: unknown, cwd?: string): string {
 }
 const commandOf = (tool: string, input: any): string | null => (SHELL.test(tool) && typeof input?.command === "string" ? input.command : null);
 
+/** A command without what stands in quotes. Goes through it once: a pattern for this takes seconds for a long command with many \\" in it. */
+function unquoted(command: string): string {
+  const open = new Set(["'", '"']); // kinds of quotes that may still have a partner further on
+  let out = "", from = 0;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") { i++; continue; }
+    if (!open.has(c)) continue;
+    let end = i + 1;
+    while (end < command.length && command[end] !== c) end += c === '"' && command[end] === "\\" ? 2 : 1;
+    if (end >= command.length) { open.delete(c); continue; }
+    out += command.slice(from, i);
+    from = end + 1;
+    i = end;
+  }
+  return out + command.slice(from);
+}
+
 function changesFiles(tool: string, input: unknown): boolean {
-  const bare = commandOf(tool, input)?.replace(QUOTED, "");
+  const command = commandOf(tool, input), bare = command && unquoted(command);
   return WRITING.test(tool) || (!INSIDE.test(tool) && WRITING_OUTSIDE.test(tool.replace(/^mcp__.*?__/, "").replace(/([a-z])([A-Z])/g, "$1_$2"))) || (bare != null && (WRITING_COMMAND.test(bare) || WRITING_CARGO.test(bare)));
 }
 

@@ -1,8 +1,11 @@
 // Tokens for Codex agents. Codex's hooks don't carry any, but its session logs do: one file per agent.
 // Only numbers and the model name are kept. The logs also hold the conversation, which is skipped and never stored.
+import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { complain } from "../term.js";
 import type { AgentEvent, CostRecord } from "./normalize.js";
+import { folder, word } from "./words.js";
 
 /**
  * OpenAI's API prices in dollars per million tokens: input, cached input, output.
@@ -79,7 +82,7 @@ export class Tally {
       if (p.forked_from_id || p.id !== this.id) this.forked = true;
       if (this.forked) this.own = false;
     } else if (row.type === "turn_context" || (row.type === "event_msg" && p.type === "task_started")) {
-      if (typeof p.model === "string") this.model = p.model;
+      this.model = word(p.model) ?? this.model;
       // A forked agent's log starts with a copy of its parent's turns. Ids are in order of time (UUIDv7), so a turn
       // older than the agent itself isn't its own work.
       if (this.forked && typeof p.turn_id === "string" && this.id) this.own = p.turn_id > this.id;
@@ -103,24 +106,36 @@ export class Tally {
 }
 
 const CHUNK = 1 << 20;
+/** The lines with counts are short. Of a longer one, like one with a picture in it, nothing is kept. */
+const MAX_KEPT = 4 * CHUNK;
+/** No line of a real log is as long as this. */
+const MAX_LINE = 64 * CHUNK;
+
+/** Something that isn't a log. Whoever sends an event names the file, and it can be anything, also without an end. */
+class NoLog extends Error {}
 
 /** Read what was added to a log since `from`. Returns where to go on next time: after the last complete line. */
 export async function readLog(file: string, from: number, onLine: (line: Buffer) => void): Promise<number> {
-  const f = await open(file, "r");
+  const f = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)); // or a pipe keeps us waiting for someone to write in it
   try {
-    let at = from, next = from, parts: Buffer[] = [];
+    if (!(await f.stat()).isFile()) throw new NoLog(`${file} isn't a plain file`);
+    let at = from, next = from, parts: Buffer[] = [], size = 0;
     for (;;) {
       const { bytesRead, buffer } = await f.read(Buffer.allocUnsafe(CHUNK), 0, CHUNK, at);
       if (!bytesRead) return next;
       let start = 0;
       for (let nl = buffer.indexOf(10); nl >= 0 && nl < bytesRead; nl = buffer.indexOf(10, start)) {
         const piece = buffer.subarray(start, nl);
-        onLine(parts.length ? Buffer.concat([...parts, piece]) : piece);
+        if (size + piece.length <= MAX_KEPT) onLine(parts.length ? Buffer.concat([...parts, piece]) : piece);
         parts = [];
+        size = 0;
         start = nl + 1;
         next = at + start;
       }
       if (start < bytesRead) parts.push(buffer.subarray(start, bytesRead));
+      size += bytesRead - start;
+      if (size > MAX_KEPT) parts = [];
+      if (size > MAX_LINE) throw new NoLog(`${file} isn't one of Codex's logs`);
       at += bytesRead;
     }
   } finally {
@@ -129,10 +144,10 @@ export async function readLog(file: string, from: number, onLine: (line: Buffer)
 }
 
 /** The log of the agent with this id. Its file name ends in the id; a sub-agent's lies in the folder of the day it began. */
-export async function findLog(id: string, hints: unknown[]): Promise<string | null> {
+export async function findLog(id: string, hints: string[]): Promise<string | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const mine = (name: string) => name.startsWith("rollout-") && name.endsWith(`-${id}.jsonl`);
-  const paths = hints.filter((p): p is string => typeof p === "string" && p.endsWith(".jsonl"));
+  const paths = hints.filter((p) => p.endsWith(".jsonl"));
   const exact = paths.find((p) => mine(basename(p)));
   if (exact) return exact;
   const began = new Date(parseInt(id.replaceAll("-", "").slice(0, 12), 16)), two = (n: number) => String(n).padStart(2, "0");
@@ -151,13 +166,16 @@ const SOON = 400;
 /** The last count of a turn can come later. */
 const LATER = 3000;
 const MAX_LOGS = 500;
+/** Codex names the same one or two paths each time. */
+const MAX_HINTS = 10;
 
-type Log = { session_id: string; agent_id: string; hints: Set<unknown>; file?: string; at: number; tally: Tally; busy: boolean; timer?: NodeJS.Timeout; last?: NodeJS.Timeout };
+type Log = { session_id: string; agent_id: string; hints: Set<string>; file?: string; /** That file isn't a log: don't look again. */ no?: boolean; at: number; tally: Tally; queued?: boolean; timer?: NodeJS.Timeout; last?: NodeJS.Timeout };
 
 /** Follows the logs of the Codex agents the office hears from. */
 export class CodexUsage {
   private logs = new Map<string, Log>();
   private closed = false;
+  private turn = Promise.resolve();
 
   /** `save` gets an agent's totals so far, not what was added. */
   constructor(private save: (totals: CostRecord) => void, private wait = { soon: SOON, later: LATER }) {}
@@ -167,15 +185,15 @@ export class CodexUsage {
     if (this.closed) return;
     const who = ev.session_id + ":" + ev.agent_id;
     let log = this.logs.get(who);
-    if (!log) log = { session_id: ev.session_id, agent_id: ev.agent_id, hints: new Set(), at: 0, tally: new Tally(), busy: false };
+    if (!log) log = { session_id: ev.session_id, agent_id: ev.agent_id, hints: new Set(), at: 0, tally: new Tally() };
     else this.logs.delete(who);
     this.logs.set(who, log); // most recent last
-    if (!log.file) for (const p of [raw?.agent_transcript_path, raw?.transcript_path]) if (p) log.hints.add(p);
+    if (!log.file) for (const p of [raw?.agent_transcript_path, raw?.transcript_path].map(folder)) if (p && log.hints.size < MAX_HINTS) log.hints.add(p);
     const l = log, ends = ev.type === "stop" || ev.type === "agent_stop" || ev.type === "session_end";
-    l.timer ??= setTimeout(() => { l.timer = undefined; void this.read(l); }, this.wait.soon).unref();
+    l.timer ??= setTimeout(() => { l.timer = undefined; this.queue(l); }, this.wait.soon).unref();
     if (ends) {
       clearTimeout(l.last);
-      l.last = setTimeout(() => void this.read(l), this.wait.later).unref();
+      l.last = setTimeout(() => this.queue(l), this.wait.later).unref();
     }
     // Forgetting a log is safe: it's read from the start next time, and totals replace totals.
     if (this.logs.size > MAX_LOGS) this.logs.delete(this.logs.keys().next().value!);
@@ -187,9 +205,15 @@ export class CodexUsage {
     this.logs.clear();
   }
 
+  /** One log at a time: there can be many, and long ones. */
+  private queue(l: Log): void {
+    if (l.queued) return;
+    l.queued = true;
+    this.turn = this.turn.then(() => { l.queued = false; return this.read(l); });
+  }
+
   private async read(l: Log): Promise<void> {
-    if (l.busy || this.closed) return;
-    l.busy = true;
+    if (l.no || this.closed) return;
     try {
       l.file ??= (await findLog(l.agent_id === "main" ? l.session_id : l.agent_id, [...l.hints])) ?? undefined;
       if (!l.file) return; // `codex exec --ephemeral` keeps no log
@@ -205,9 +229,8 @@ export class CodexUsage {
     } catch (err) {
       l.at = 0; // some lines may have been counted already, so start over
       l.tally = new Tally();
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") console.error("agentreins: can't read a Codex log:", (err as Error).message);
-    } finally {
-      l.busy = false;
+      l.no = err instanceof NoLog;
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") complain("can't read a Codex log", err);
     }
   }
 }

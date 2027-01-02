@@ -58,13 +58,17 @@ plugin/        the Claude Code plugin
 | --- | --- |
 | `src/cli.ts` | Commands and options |
 | `src/tools.ts` | Every agent tool: what it calls its events, and where its hooks or plugin go |
-| `src/server/server.ts` | Routes and safety checks (Host, Origin, JSON only) |
+| `src/server/server.ts` | Routes and safety checks (Host, Origin, key, JSON only) |
+| `src/server/key.ts`, `src/server/ask.ts` | The key of the page; asks an office something, and whether it's really yours |
 | `src/hooks/hooks.ts` | What happens when an agent does something |
 | `src/hooks/guard.ts` | The rules for limits and loops |
 | `src/hooks/replies.ts` | Reply formats, one per tool, and what each tool can hear |
 | `src/hooks/handoffs.ts` | Which task each sub-agent was given |
+| `src/hooks/request.ts` | What you get to read before you approve something |
+| `src/hooks/own.ts` | Notices an agent that reaches for the office's buttons or key |
 | `src/events/dialects.ts` | Every tool's words, and the open format of `/hooks/any`, in Claude Code's |
 | `src/events/normalize.ts` | Hook and telemetry payloads to events |
+| `src/events/words.ts` | Cleans and cuts what others say: names, ids, folders, text for the terminal |
 | `src/events/secrets.ts` | Hides passwords and keys before a line is saved |
 | `src/events/codex-usage.ts` | Tokens from Codex's session logs, and the price list for its estimated dollars |
 | `src/hooks/approvals.ts` | Questions waiting for the user (in memory only) |
@@ -74,7 +78,7 @@ plugin/        the Claude Code plugin
 | `src/server/pages.ts`, `src/server/http.ts` | Live stream to open pages; small HTTP helpers |
 | `src/setup/connect.ts` | Connects a tool and takes it out again. Used by the command line and the page |
 | `src/setup/init.ts`, `src/setup/cost.ts` | What `init` and `remove` say; `cost on` and `cost off` |
-| `src/setup/files.ts` | Replaces a settings file in one step |
+| `src/setup/files.ts` | Reads and writes files in a project, which may come from somebody else |
 | `src/setup/doctor.ts` | `doctor`: checks every step from hook to office. Never runs a command it finds in a settings file |
 | `src/events/otlp-proto.ts` | Decoder for http/protobuf telemetry |
 | `src/setup/agents.ts` | Writes `.claude/agents/<name>.md` for hired sub-agents |
@@ -82,8 +86,9 @@ plugin/        the Claude Code plugin
 | `ui/app.js` | Starts the page: live connection and timers |
 | `ui/state.js` | What the page knows right now |
 | `ui/page.js` | Loads the data and draws every panel; which project, agent and moment you're looking at |
-| `ui/actions.js` | Every button, form and key |
+| `ui/actions.js`, `ui/lib/meant.js` | Every button, form and key; whether a click was meant for this page |
 | `ui/api.js`, `ui/stage.js` | Calls to the server or the demo; the one office and one timeline on the page |
+| `ui/key.js`, `ui/panels/lock.js` | The key that this browser remembers; what you see without one |
 | `ui/panels/teams.js`, `ui/panels/limits.js`, `ui/panels/staff.js` | Left side |
 | `ui/panels/requests.js`, `ui/panels/agent.js` | Right side: questions, and the selected agent |
 | `ui/panels/bar.js`, `ui/panels/dock.js`, `ui/panels/welcome.js` | Top bar; timeline, log and brakes; an empty office |
@@ -102,7 +107,7 @@ plugin/        the Claude Code plugin
 | `ui/crew/shape.js`, `ui/crew/body.js`, `ui/crew/builder.js` | Turns formulas into triangles; the body and its clothes; builds them in a worker |
 | `ui/crew/draw.js` | Paints people with WebGL 2: skin, wool, hair, faces, light |
 | `ui/timeline/timeline.js`, `ui/timeline/replay.js` | Timeline lanes; rebuilding the office from past events |
-| `ui/lib/labels.js`, `ui/lib/cautions.js` | Words on the page; warnings on risky requests |
+| `ui/lib/labels.js`, `ui/lib/cautions.js`, `ui/lib/visible.js` | Words on the page; warnings on risky requests; writes out hidden characters in them |
 | `ui/lib/tools.js` | Names and marks of the agent tools; the code to paste for your own agent |
 | `ui/demo.js` | The made-up agents behind `/?demo` |
 | `ui/theme.js` | Day or night, set before the first paint |
@@ -127,6 +132,8 @@ plugin/        the Claude Code plugin
 
 ## Things that must stay in step
 
+- Everything an agent, a project or another program says can be made up. Names, ids and folders go through `src/events/words.ts`, files of a project through `src/setup/files.ts`, and words for the terminal through `plain()`. Each pattern (RegExp) that reads an agent's text has to be quick with a megabyte of anything.
+- `proofOf()` is in `src/server/key.ts` and in `ui/api.js`. A test compares them.
 - In `ui/`, imports go one way: `app.js` → `actions.js` → `page.js` → `board/` → `panels/` → `crew/`, `state.js` and `lib/`. A panel never imports `page.js`.
 - One canvas paints all 3D people, then each picture is copied to its place, so 60 agents need one WebGL context and not 60. Only people who can be seen are painted.
 - A copy of an element has empty canvases: call `copyPictures()` after `cloneNode()`.

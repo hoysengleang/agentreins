@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hideSecrets } from "../../src/events/secrets.js";
+import { hideSecrets, withoutBlocks } from "../../src/events/secrets.js";
 import { normalizeHook } from "../../src/events/normalize.js";
 
 // Put together here, so no scanner takes this file for a leak.
@@ -56,6 +56,23 @@ test("a secret never reaches the saved line, not even when the line is cut", () 
   assert.ok(!summary(`curl -H "Authorization: Bearer ${"a1".repeat(1970)}" postgres://app:${S}@db/shop`).includes("hun"));
   const prompt = normalizeHook({ hook_event_name: "UserPromptSubmit", prompt: `use postgres://app:${S}@db/shop` }, "codex");
   assert.equal(prompt.summary, "use postgres://app:***@db/shop");
+});
+
+test("a block of text in a command is left out, and the commands around it stay", () => {
+  for (const [command, left] of [
+    ["cat <<-END | sh\n\tsecret\n\tEND\nls", "cat <<-END | sh\n…\n\tEND\nls"],
+    ["cat <<EOF\nEOFX secret\n  EOFS secret\nEOF\nls", "cat <<EOF\n…\nEOF\nls"],
+    ["cat <<A <<\"B C\"\nsecret\nA\nsecret\nB C\nls", "cat <<A <<\"B C\"\n…\nA\n…\nB C\nls"],
+    ['git commit -m "$(cat <<\'EOF\'\nsecret\nEOF\n)"', 'git commit -m "$(cat <<\'EOF\'\n…\nEOF\n)"'],
+    ['bash -c "cat <<EOF\nsecret\nEOF"; ls', 'bash -c "cat <<EOF\n…\nEOF"; ls'],
+    ["python3 - <<PY\r\nsecret\r\nPY\r\nls", "python3 - <<PY\n…\nPY\nls"],
+    ["cat <<'EOF'\nsecret, and no end", "cat <<'EOF'\n…"],
+    ["$a = @'\nsecret\n'@\n$a | Set-Content a.txt", "$a = @'\n…\n'@\n$a | Set-Content a.txt"],
+  ]) assert.equal(withoutBlocks(command), left);
+  for (const same of ["ls", "echo $((1 << 4))\nrm -r x", "cat <<< word\nls", "cat a <<EOF", "npm test\nnpm run build"]) assert.equal(withoutBlocks(same), same);
+  const start = performance.now();
+  for (const odd of ["<<a\n".repeat(2e5), "<<a\na\n".repeat(1e5), "<<a ".repeat(2e5) + "\nx", "<<'".repeat(2e5) + "\nx", "@'\n".repeat(2e5), "<<-" + "\t".repeat(1e6) + "\nx"]) withoutBlocks(odd);
+  assert.ok(performance.now() - start < 1500, `${performance.now() - start} ms`);
 });
 
 test("an odd or huge line is handled quickly", () => {

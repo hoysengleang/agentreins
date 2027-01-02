@@ -2,13 +2,17 @@
 
 import "./key.js"; // first: it takes the key out of the address, where a project's name also stands
 
-const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem("agentreins." + key)) ?? fallback; } catch { return fallback; } };
+// What you chose, kept in this browser. A word is kept as it is, since theme.js reads one before anything else is there.
+const load = (key, fallback) => { try { const kept = localStorage.getItem("agentreins." + key); return (typeof fallback === "string" ? kept : JSON.parse(kept)) ?? fallback; } catch { return fallback; } };
 export const save = (key, value) => { try { localStorage.setItem("agentreins." + key, typeof value === "string" ? value : JSON.stringify(value)); } catch { /* private mode: keep it for this visit */ } };
+
+/** The floor an address leads to. Null if there's none in it, or nobody can read it. */
+export const floorIn = (hash) => { try { return decodeURIComponent(hash.slice(1)) || null; } catch { return null; } };
 
 /** Panels only read this; page.js and actions.js change it, then draw again. */
 export const state = {
   projects: [],
-  project: decodeURIComponent(location.hash.slice(1)) || null,
+  project: floorIn(location.hash),
   detail: null, // this floor as it is now
   approvals: [], // requests waiting for an answer, on every floor
   history: [], // this floor's events, oldest first

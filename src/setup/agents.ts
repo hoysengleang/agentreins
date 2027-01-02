@@ -1,47 +1,71 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, opendirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { word } from "../events/words.js";
+import { stayInside, tryText } from "./files.js";
 
 /** Tools a hired agent may be given. Anything else is refused. */
 export const HIREABLE_TOOLS = ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebFetch", "WebSearch", "TodoWrite"];
 const MODELS = ["inherit", "sonnet", "opus", "haiku", "fable"];
 const NAME = /^[a-z0-9][a-z0-9-]{0,47}$/;
+/** What an agent's file says about itself stands at its top. */
+const TOP = 1 << 16;
+/** More files than any team has. The agents' folder of a cloned project can be a link to a whole disk. */
+const MAX_FILES = 2000;
 
 export type AgentDef = { name: string; description: string; tools?: string; model?: string; scope: "project" | "personal"; file: string };
 
 function parse(file: string, scope: AgentDef["scope"]): AgentDef | null {
-  let text: string;
-  try { text = readFileSync(file, "utf8"); } catch { return null; }
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const m = tryText(file, { max: TOP, cut: true })?.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return null;
-  const field = (k: string) => {
+  const field = (k: string): unknown => {
     const line = m[1].split(/\r?\n/).find((l) => l.startsWith(k + ":"));
     if (!line) return undefined;
     const v = line.slice(k.length + 1).trim();
     try { return v.startsWith('"') ? JSON.parse(v) : v; } catch { return v; }
   };
-  const name = field("name"), description = field("description");
+  const name = word(field("name")), description = word(field("description"), 2000);
   if (!name || !description) return null;
-  return { name, description, tools: field("tools"), model: field("model"), scope, file };
+  return { name, description, tools: word(field("tools"), 2000), model: word(field("model")), scope, file };
 }
 
 function scan(dir: string, scope: AgentDef["scope"]): AgentDef[] {
-  if (!existsSync(dir)) return [];
   const out: AgentDef[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
-    if (entry.isFile() && entry.name.endsWith(".md")) {
-      const def = parse(join(entry.parentPath, entry.name), scope);
-      if (def) out.push(def);
-    }
+  for (const file of filesIn(dir)) {
+    const def = file.endsWith(".md") ? parse(file, scope) : null;
+    if (def) out.push(def);
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The plain files in a folder and the ones below it, nearest first. */
+function* filesIn(top: string): Generator<string> {
+  const folders = [top];
+  let left = MAX_FILES;
+  for (const folder of folders) { // gets longer on the way
+    let dir: ReturnType<typeof opendirSync>;
+    try { dir = opendirSync(folder); } catch { continue; } // there's none, or it isn't for you
+    try {
+      for (let entry; (entry = dir.readSync());) {
+        if (!left--) return;
+        if (entry.isDirectory()) folders.push(join(folder, entry.name));
+        else if (entry.isFile()) yield join(folder, entry.name);
+      }
+    } finally { dir.closeSync(); }
+  }
+}
+
+/** A repository has a .git with a HEAD in it, or a file that says where that is. An empty one is nothing to git: Codex's sandbox puts one in /tmp while it works. */
+function isRepo(dir: string): boolean {
+  if (existsSync(join(dir, ".git", "HEAD"))) return true;
+  try { return statSync(join(dir, ".git")).isFile(); } catch { return false; }
 }
 
 /** Walk up to the enclosing git repo root when one exists, so hired agents land at the project root. */
 export function rootOf(dir: string | null): string | null {
   if (!dir) return null;
   for (let cur = dir; ; ) {
-    if (existsSync(join(cur, ".git"))) return cur;
+    if (isRepo(cur)) return cur;
     const parent = dirname(cur);
     if (parent === cur) return dir;
     cur = parent;
@@ -115,6 +139,7 @@ export function hireAgent(projectDir: string | null, body: any): { ok: true; fil
   if (tools.length) lines.push(`tools: ${tools.join(", ")}`);
   if (model !== "inherit") lines.push(`model: ${model}`);
   lines.push("---", "", prompt, "");
+  try { stayInside(root, file); } catch (err) { return { ok: false, status: 409, error: (err as Error).message }; }
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, lines.join("\n"), { flag: "wx" });
   return { ok: true, file, name };

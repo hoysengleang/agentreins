@@ -149,7 +149,7 @@ test("every other tool is checked too, and only the plugin that's switched off i
 });
 
 test("an office from another version, or something else on the port, is recognised", async () => {
-  let answer = (path: string): unknown => (path === "/api/health" ? { app: "agentreins", version: "0.0.1" } : []);
+  let answer = (path: string): unknown => (path.startsWith("/api/health") ? { app: "agentreins", version: "0.0.1" } : []);
   const other = createServer((req, res) => { const a = answer(req.url!); res.writeHead(a === undefined ? 404 : 200).end(JSON.stringify(a) ?? "not found"); }).listen(0, "127.0.0.1");
   await once(other, "listening");
   try {
@@ -167,11 +167,22 @@ test("an office from another version, or something else on the port, is recognis
 
 test("an office with another key is another user's, and doctor says so instead of guessing", async () => {
   init({ dir, port, shared: false, codex: false } as any);
-  for (const other of [null, "another-key-entirely-00"]) {
-    const checks = await look({ key: other });
-    assert.match(get(checks, "Office")!.text, /its key isn't the one in your home folder/);
-    assert.equal(get(checks, "Office")!.state, "note");
-    assert.equal(get(checks, "Last news"), undefined);
-  }
+  const [unsure, sure] = [await look({ key: null }), await look({ key: "another-key-entirely-00" })];
+  assert.deepEqual([get(unsure, "Office")!.state, get(sure, "Office")!.state], ["note", "problem"]);
+  assert.match(get(unsure, "Office")!.text, /its key isn't the one in your home folder/);
+  assert.match(get(sure, "Office")!.text, /Not yours.*Your agents report to it/);
+  for (const checks of [unsure, sure]) assert.equal(get(checks, "Last news"), undefined);
   assert.equal(get(await look(), "Office")!.state, "ok");
+});
+
+test("the key is shown to nobody who can't prove to be your office", async () => {
+  const heard: string[] = [], says = { app: "agentreins", version: version(), proof: "f".repeat(64) };
+  const liar = createServer((req, res) => { heard.push(JSON.stringify([req.url, req.headers])); res.end(JSON.stringify(req.url === "/api/projects" ? [] : says)); }).listen(0, "127.0.0.1");
+  await once(liar, "listening");
+  try {
+    init({ dir, port: (liar.address() as { port: number }).port, shared: false, agents: ["claude"] });
+    const office = get(await look(), "Office")!;
+    assert.deepEqual([office.state, office.text.slice(0, 10)], ["problem", "Not yours."]);
+    assert.ok(heard.length > 0 && !heard.join().includes(key), "it was asked, and never heard the key");
+  } finally { liar.closeAllConnections(); liar.close(); }
 });
