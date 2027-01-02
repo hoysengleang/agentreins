@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hireAgent, listAgents } from "../../src/setup/agents.js";
-import { tempDir } from "../helpers.js";
+import { gitRepo, tempDir } from "../helpers.js";
 
 // Keep the user's own ~/.claude/agents out of these tests.
 process.env.CLAUDE_CONFIG_DIR = tempDir();
@@ -53,7 +54,7 @@ test("hiring never overwrites an existing agent", () => {
 
 test("a name taken in the folder Claude Code runs in is refused, even though the new file would go to the repo root", () => {
   const root = tempDir(), sub = join(root, "packages", "web"), agents = join(sub, ".claude", "agents");
-  mkdirSync(join(root, ".git"));
+  gitRepo(root);
   mkdirSync(agents, { recursive: true });
   writeFileSync(join(agents, "mine.md"), "---\nname: test-writer\ndescription: The one already here.\n---\n\nHi.\n");
   assert.deepEqual(hireAgent(sub, good), { ok: false, status: 409, error: "An agent named test-writer already exists in this project." });
@@ -86,7 +87,7 @@ test("hiring checks every field", () => {
 
 test("hiring from a repo subdirectory writes to the git root", () => {
   const repo = tempDir(), sub = join(repo, "packages", "web");
-  mkdirSync(join(repo, ".git"), { recursive: true });
+  gitRepo(repo);
   mkdirSync(sub, { recursive: true });
   const r = hireAgent(sub, good);
   assert.ok(r.ok);
@@ -95,9 +96,24 @@ test("hiring from a repo subdirectory writes to the git root", () => {
   assert.equal(listAgents(sub).project.length, 1);
 });
 
+test("only a real repository above a project is its root", () => {
+  const outer = tempDir(), shop = join(outer, "shop"), hired = (name: string) => { const r = hireAgent(shop, { ...good, name }); return r.ok && r.file; };
+  mkdirSync(join(outer, ".git"), { recursive: true }); // Codex's sandbox puts an empty one in /tmp while it works
+  mkdirSync(shop);
+  assert.equal(hired("one"), join(shop, ".claude", "agents", "one.md"), "an empty .git is no repository");
+  symlinkSync(join(shop, ".git"), join(shop, ".git"));
+  assert.equal(hired("two"), join(shop, ".claude", "agents", "two.md"), "and neither is a link to itself");
+  gitRepo(outer);
+  assert.equal(hired("three"), join(outer, ".claude", "agents", "three.md"));
+  const worktree = join(outer, "trees", "one"), inside = join(worktree, "src");
+  mkdirSync(inside, { recursive: true });
+  writeFileSync(join(worktree, ".git"), "gitdir: ../../.git/worktrees/one\n");
+  assert.equal(listAgents(inside).projectDir, worktree);
+});
+
 test("agents in a subfolder show up in the project list", () => {
   const root = tempDir();
-  mkdirSync(join(root, ".git"));
+  gitRepo(root);
   const sub = join(root, "packages", "web");
   mkdirSync(join(sub, ".claude", "agents"), { recursive: true });
   mkdirSync(join(root, ".claude", "agents"), { recursive: true });
@@ -117,4 +133,30 @@ test("demo office offers the same model list as the server", async () => {
   } finally {
     demo.close();
   }
+});
+
+test("somebody else's project can't hold the office up, or make it write in your own files", { skip: process.platform === "win32", timeout: 20_000 }, () => {
+  const dir = tempDir(), folder = join(dir, ".claude", "agents"), top = (name: string) => `---\nname: ${name}\ndescription: does things\n---\n`;
+  mkdirSync(folder, { recursive: true });
+  spawnSync("mkfifo", [join(folder, "pipe.md")]);
+  symlinkSync("/dev/zero", join(folder, "endless.md"));
+  writeFileSync(join(folder, "huge.md"), top("huge"));
+  truncateSync(join(folder, "huge.md"), 2 ** 31);
+  writeFileSync(join(folder, "long.md"), top("x\u001b[2J".repeat(5000)).replace("does things", "d\u202e".repeat(5000)));
+  const [huge, long, ...rest] = listAgents(dir).project;
+  assert.deepEqual([huge.name, rest], ["huge", []]);
+  assert.ok(long.name.length <= 100 && long.description.length <= 2000);
+  assert.doesNotMatch(long.name + long.description, /[\u001b\u202e]/);
+
+  const many = tempDir(), disk = tempDir(), mine = tempDir();
+  for (let i = 0; i < 2100; i++) writeFileSync(join(disk, i + ".md"), top("a" + i));
+  mkdirSync(join(many, ".claude"));
+  symlinkSync(disk, join(many, ".claude", "agents"));
+  assert.equal(listAgents(many).project.length, 2000, "then it stops looking");
+
+  const cloned = tempDir();
+  symlinkSync(mine, join(cloned, ".claude"));
+  const r = hireAgent(cloned, good);
+  assert.deepEqual([r.ok, (r as any).status, readdirSync(mine)], [false, 409, []]);
+  assert.match((r as any).error, /leads out of this project/);
 });

@@ -18,8 +18,12 @@
     "types": []
   },
   "include": [
+    "ui/board/columns.js",
+    "ui/board/lines.js",
+    "ui/board/trip.js",
     "ui/lib/labels.js",
     "ui/lib/cautions.js",
+    "ui/lib/tools.js",
     "ui/timeline/replay.js"
   ]
 }

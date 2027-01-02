@@ -83,7 +83,7 @@ test("a sub-agent's log is found next to its lead's, also when it began on anoth
   writeFileSync(lead, ""); writeFileSync(sub, "");
   assert.equal(await findLog(LEAD, [lead]), lead);
   assert.equal(await findLog(SUB, [lead]), sub);
-  assert.equal(await findLog(SUB, [null]), null, "--ephemeral keeps no log");
+  assert.equal(await findLog(SUB, []), null, "--ephemeral keeps no log");
   assert.equal(await findLog("../../etc/passwd", [lead]), null);
   assert.equal(await findLog(LEAD, ["/etc/passwd", "/etc/other.jsonl"]), null, "only Codex's own file names are opened");
 });

@@ -82,15 +82,32 @@ export function limitStep(use: Use, limits: Limits, stage: number, told: number 
 export const DEFAULT_LOOP = 8;
 
 /** Tools that are meant to be called again and again while something else finishes. */
-const POLLING = /^(BashOutput|TaskOutput|TaskGet|TaskList|Monitor|ScheduleWakeup|AskUserQuestion|write_stdin|wait|wait_agent)$/;
+const POLLING = /^(BashOutput|TaskOutput|TaskGet|TaskList|Monitor|ScheduleWakeup|AskUserQuestion|write_stdin)$|(?:^|_)wait(?:_|$)|^(?!mcp__)\w*(?:wait_agent|list_agents)$/; // Codex glues a group's name in front: multi_agent_v1wait_agent
+/** Tools that work on the project's files. All others, like MCP's, act on something out there that can change by itself. */
+const INSIDE = /^(Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|NotebookRead|apply_patch|Grep|Glob|LS|LSP|WebFetch|WebSearch|Agent|Task|Skill|ToolSearch|TodoRead|TodoWrite)$/;
+/** Outside tools that edit: mcp__serena__replace_symbol_body, mcp__filesystem__write_file. */
+const WRITING_OUTSIDE = /(?:^|[^a-z])(?:write|edit|replace|insert|append|patch|apply|create|delete|remove|rename|move)/i;
 const WRITING = /^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/;
 const SHELL = /^(Bash|PowerShell)$/;
-/** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. */
-const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+)*-i|\b(tee|mv|cp|rm|patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
-const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
-/** How many recent calls are looked at, per repeat allowed. Three finds loops of up to three different calls. */
+/** Shell commands that likely change files: a redirect (not to /dev/null), or a command that writes. Codex edits with apply_patch in the shell when it doesn't know the model. */
+const WRITING_COMMAND = /(^|[^0-9&>])>{1,2}(?!\s*\/dev\/null|&|>)|\bsed\s+(-\S+\s+){0,9}-i|\b(tee|mv|cp|rm|patch|apply_patch|mkdir|touch)\s|\bgit\s+(apply|commit|checkout|merge|pull|rebase|reset|restore|stash(?!\s+(?:list|show)\b))\b/;
+/** The same for Rust: `cargo add` and `cargo fmt` change files without a redirect. The bounds keep a huge command quick. */
+const WRITING_CARGO = /\b(?:cargo\s+(?:[+-]\S+\s+){0,3}(?:add|remove|rm|update|fix|fmt|clippy\b(?=[^\n;&|]{0,200}--fix\b))|rustfmt)\b(?![^\n;&|]{0,200}--(?:check|dry-run)\b)/;
+/** How many recent calls are looked at, per repeat allowed, whatever else happens in between. */
 const WINDOW = 3;
+/** A longer circle only counts when it's exact: the same calls in the same order, up to this many. */
+const LONGEST = 12;
+/** How many different calls are remembered per agent, and what the outside ones answered. */
+const MAX_KNOWN = 500;
 const MAX_AGENTS = 1000;
+/** Tries after the user (or nobody) said no, before the agent is stopped. */
+const STUBBORN = 3;
+/** A longer answer, like a picture, is compared as it is. */
+const MAX_ANSWER = 200_000;
+/** What differs in every answer and is no news: dates, times, how long it took, and ids. Other numbers are, like 40% and then 50%. */
+const MOMENT = /\d{4}-\d\d-\d\d|\b\d{1,2}:\d\d(?::\d\d)?(?:\.\d+)?|\b\d+(?:\.\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b|\b\d{10,}\b|[\da-f-]{8,}/gi;
+/** Stands for the answer of a call that failed. */
+const FAILED = "";
 
 const NEXT = String.raw`\s*(?:&&|\|\||;|\n)\s*`; // what separates one command from the next
 /** A sleep, or an echo that only prints: no redirect, no command inside it. */
@@ -141,33 +158,137 @@ export function coreCommand(command: string, cwd = ""): string {
   return `${dir}\0${what}`;
 }
 
+/** Calls to an outside tool start with this, so they can be told apart. */
+const OUT = "~";
+
+type Recent = {
+  /** Its latest calls since it last made progress. */
+  calls: string[];
+  /** Every call it has made, also before that: an edit it made earlier isn't a new one. */
+  known: Set<string>;
+  /** What outside tools answered last. */
+  answers: Map<string, string>;
+  /** The calls it has had advice about. */
+  advised: Set<string>;
+  /** The brake that stepped in over one of them: its id in the history, and that call. */
+  brake?: { id: number; call: string };
+};
+
+const sha = (text: string) => createHash("sha1").update(text).digest("base64").slice(0, 12);
+
+function keyOf(tool: string, input: unknown, cwd?: string): string {
+  const command = commandOf(tool, input);
+  return (INSIDE.test(tool) ? "" : OUT) + sha(tool + "\0" + (command != null ? coreCommand(command, cwd) : stableJson(input)));
+}
+const commandOf = (tool: string, input: any): string | null => (SHELL.test(tool) && typeof input?.command === "string" ? input.command : null);
+
+/** A command without what stands in quotes. Goes through it once: a pattern for this takes seconds for a long command with many \\" in it. */
+function unquoted(command: string): string {
+  const open = new Set(["'", '"']); // kinds of quotes that may still have a partner further on
+  let out = "", from = 0;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\") { i++; continue; }
+    if (!open.has(c)) continue;
+    let end = i + 1;
+    while (end < command.length && command[end] !== c) end += c === '"' && command[end] === "\\" ? 2 : 1;
+    if (end >= command.length) { open.delete(c); continue; }
+    out += command.slice(from, i);
+    from = end + 1;
+    i = end;
+  }
+  return out + command.slice(from);
+}
+
+function changesFiles(tool: string, input: unknown): boolean {
+  const command = commandOf(tool, input), bare = command && unquoted(command);
+  return WRITING.test(tool) || (!INSIDE.test(tool) && WRITING_OUTSIDE.test(tool.replace(/^mcp__.*?__/, "").replace(/([a-z])([A-Z])/g, "$1_$2"))) || (bare != null && (WRITING_COMMAND.test(bare) || WRITING_CARGO.test(bare)));
+}
+
+/** It got somewhere, so what it did before no longer counts. Without a new edit that's only true for what it does outside, if that works. */
+function progress(mine: Recent, edited: boolean): void {
+  const over = (call: string) => edited || (call.startsWith(OUT) && mine.answers.get(call) !== FAILED);
+  mine.calls = mine.calls.filter((call) => !over(call));
+  for (const call of mine.advised) if (over(call)) mine.advised.delete(call);
+  if (mine.brake && over(mine.brake.call)) mine.brake = undefined;
+}
+
 /** Counts repeated calls per agent. Kept in memory, as short hashes. */
 export class LoopWatch {
-  private recent = new Map<string, string[]>();
+  private recent = new Map<string, Recent>();
   /** `max` is how many times the same call may be made before someone steps in. 0 turns this off. */
   constructor(readonly max: number) {}
 
   /**
-   * How often this agent has now made this same call since it last changed a file. `cwd` is the folder it works in.
+   * How often this agent has now made this same call without getting anywhere. `cwd` is the folder it works in.
+   * A new edit is progress. Making an old one again isn't, or an agent could edit, test, undo and test for ever.
+   * Outside tools answer differently as the world changes, so for them anything new it does is progress too:
+   * looking at a page after each click isn't going in circles.
    * `lead` is who gave a sub-agent its work: a lead that tests after each sub-agent's edit isn't going in circles.
    * The other way round doesn't count, or a stuck sub-agent could go on for as long as its teammates edit.
    */
   count(agent: string, tool: string | undefined, input: unknown, cwd?: string, lead?: string): number {
     if (!this.max || !tool || POLLING.test(tool)) return 0;
-    const command = SHELL.test(tool) && typeof (input as any)?.command === "string" ? (input as any).command as string : null;
-    const key = createHash("sha1").update(tool + "\0" + (command != null ? coreCommand(command, cwd) : stableJson(input))).digest("base64").slice(0, 12);
-    const list = this.recent.get(agent) ?? [];
+    const key = keyOf(tool, input, cwd), mine: Recent = this.recent.get(agent) ?? { calls: [], known: new Set(), answers: new Map(), advised: new Set() };
     this.recent.delete(agent); // re-added below, so the map stays ordered by last use
-    const writes = WRITING.test(tool) || (command != null && WRITING_COMMAND.test(command.replace(QUOTED, "")));
-    if (writes && !list.includes(key)) { // a new edit is progress
-      list.length = 0;
-      if (lead) this.recent.delete(lead);
+    if (!mine.known.has(key)) {
+      const edited = changesFiles(tool, input);
+      progress(mine, edited);
+      if (edited && lead) this.recent.delete(lead);
     }
-    list.push(key);
-    if (list.length > this.max * WINDOW) list.shift();
-    this.recent.set(agent, list);
+    mine.known.delete(key); // the same here
+    mine.known.add(key);
+    if (mine.known.size > MAX_KNOWN) mine.known.delete(mine.known.values().next().value!);
+    mine.calls.push(key);
+    if (mine.calls.length > (this.max + STUBBORN) * LONGEST) mine.calls.shift();
+    this.recent.set(agent, mine);
     if (this.recent.size > MAX_AGENTS) this.recent.delete(this.recent.keys().next().value!);
-    return list.filter((k) => k === key).length;
+    return Math.max(this.near(mine).filter((k) => k === key).length, rounds(mine.calls));
+  }
+
+  /** What a call gave back. An outside tool that answers something new shows that the agent is getting somewhere. */
+  answered(agent: string, tool: string | undefined, input: unknown, answer: unknown): void {
+    if (answer == null) return;
+    const text = JSON.stringify(answer) ?? "";
+    this.note(agent, tool, input, sha(text.length > MAX_ANSWER ? text : text.replace(MOMENT, "#")));
+  }
+
+  /** A call failed. Whatever else the agent does, calling the same again and failing again is no progress. */
+  failed(agent: string, tool: string | undefined, input: unknown): void {
+    this.note(agent, tool, input, FAILED);
+  }
+
+  private note(agent: string, tool: string | undefined, input: unknown, now: string): void {
+    const mine = this.recent.get(agent);
+    if (!mine || !tool || INSIDE.test(tool) || POLLING.test(tool)) return;
+    const key = keyOf(tool, input), before = mine.answers.get(key);
+    mine.answers.delete(key);
+    mine.answers.set(key, now);
+    if (mine.answers.size > MAX_KNOWN) mine.answers.delete(mine.answers.keys().next().value!);
+    if (before && now && before !== now) progress(mine, false);
+  }
+
+  /** Whether the call this agent made last still needs advice. Once is enough, until it makes progress. */
+  needsAdvice(agent: string): boolean {
+    const mine = this.recent.get(agent), call = mine?.calls.at(-1);
+    return !!call && !mine!.advised.has(call) && !!mine!.advised.add(call);
+  }
+
+  private near = (mine: Recent) => mine.calls.slice(-this.max * WINDOW);
+
+  /**
+   * The brake this agent is still up against: it has made no progress since, and that call is still among its latest.
+   * So advice, a question and a refusal over the same circle are one brake, also when two calls take turns in it.
+   */
+  brake(agent: string): number | undefined {
+    const mine = this.recent.get(agent);
+    return mine?.brake && this.near(mine).slice(0, -1).includes(mine.brake.call) ? mine.brake.id : undefined;
+  }
+
+  /** Remember which brake stepped in over the call this agent made last. */
+  setBrake(agent: string, id: number): void {
+    const mine = this.recent.get(agent);
+    if (mine) mine.brake = { id, call: mine.calls.at(-1)! };
   }
 
   /** Start counting afresh for one agent, or for everyone whose key starts with `prefix`. */
@@ -178,8 +299,16 @@ export class LoopWatch {
   }
 }
 
-/** Tries after the user (or nobody) said no, before the agent is stopped. */
-const STUBBORN = 3;
+/** How often the latest calls have gone round in full, in the same order. 0 in the middle of a round, so each one counts once. */
+function rounds(calls: string[]): number {
+  let most = 0;
+  for (let size = 1; size <= LONGEST; size++) {
+    let same = 0;
+    for (let i = calls.length - 1; i >= size && calls[i] === calls[i - size]; i--) same++;
+    if (same && same % size === 0) most = Math.max(most, same / size + 1);
+  }
+  return most;
+}
 
 /** What to do about the `n`th identical call when `max` are allowed. */
 export function loopStep(n: number, max: number): "advise" | "ask" | "deny" | "stop" | null {
@@ -192,7 +321,7 @@ export function loopStep(n: number, max: number): "advise" | "ask" | "deny" | "s
 
 /** Facts, not orders: Claude takes hook text that sounds like a system command for an attack and ignores it. */
 export const loopText = (n: number) =>
-  `This is the same call for the ${nth(n)} time, and you haven't edited a file in between, so the result is likely to be the same again. ` +
+  `This is the same call for the ${nth(n)} time, and you haven't made a new edit in between, so the result is likely to be the same again. ` +
   `Waiting first or adding an echo still counts as the same call. What helps now is another approach, or a report of what is blocking you.`;
 
 const nth = (n: number) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");

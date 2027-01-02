@@ -4,21 +4,21 @@ import type { AgentEvent } from "../events/normalize.js";
 import { hideSecrets } from "../events/secrets.js";
 import type { Pages } from "../server/pages.js";
 import type { Store } from "../store.js";
+import { complain } from "../term.js";
+import type { Shown } from "./request.js";
 
 export const STOPPED = "Stopped from agentreins";
 
-/** Something an agent wants the user to decide. The page shows these as cards. */
-export type Question = {
+/** Something an agent wants the user to decide. The page shows these as cards. Of `always` it gets only the label. */
+export type Question = Shown & {
   /** "permission": the coding tool asks before a risky step. "loop": agentreins asks about a call that keeps repeating. */
   kind: "permission" | "loop";
   session_id: string; agent_id: string; agent_type?: string; project: string;
-  tool?: string; detail: string;
-  /** In-memory preview (e.g. Edit/Write snippet) shown only on the live card, never stored in SQLite. */
-  preview?: string;
+  tool?: string;
+  /** The event's own line: short, and without passwords. The only part that's saved. */
+  summary?: string;
   /** How often a repeated call was made. */
   times?: number;
-  /** The tool's own "always allow" suggestion. Only its label goes to the page. */
-  always?: { label: string; update: object };
 };
 
 /** "none" means nobody answered here in time, or the user wants to answer in the terminal. */
@@ -44,23 +44,26 @@ export class Approvals {
       .map(({ settle: _, always, ...q }) => ({ ...q, always: always && { label: always.label } }));
   }
 
-  /** Wait for the user's answer. `res` is the hook's connection: if the tool hangs up, the question is dropped. */
-  ask(question: Question, res: ServerResponse): Promise<Answer> {
+  /**
+   * Wait for the user's answer. `res` is the hook's connection: if the tool hangs up, the question is dropped.
+   * `atMost`: some agents can't wait as long as the user set.
+   */
+  ask(question: Question, res: ServerResponse, atMost = this.waitSeconds): Promise<Answer> {
     return new Promise((resolve) => {
-      const now = Date.now() / 1000, id = randomUUID();
+      const now = Date.now() / 1000, id = randomUUID(), seconds = Math.min(this.waitSeconds, Math.max(0, atMost));
       let timer: NodeJS.Timeout;
       const settle = (answer: Answer) => {
         if (!this.held.delete(id)) return;
         clearTimeout(timer);
         res.off("close", drop);
         resolve(answer);
-        this.record(question, answer);
+        try { this.record(question, answer); } catch (err) { complain("can't save your answer", err); } // the agent has it, and that's what counts
         this.pages.send({ kind: "approval" });
       };
       const drop = () => { if (!res.writableEnded) settle({ choice: "none" }); };
-      timer = setTimeout(() => settle({ choice: "none" }), this.waitSeconds * 1000);
+      timer = setTimeout(() => settle({ choice: "none" }), seconds * 1000);
       res.on("close", drop);
-      this.held.set(id, { ...question, id, created: now, expires: now + this.waitSeconds, settle });
+      this.held.set(id, { ...question, id, created: now, expires: now + seconds, settle });
       this.pages.send({ kind: "approval" });
     });
   }
@@ -91,10 +94,10 @@ export class Approvals {
     const yes = choice === "allow" || choice === "always";
     const ev: AgentEvent = {
       v: 0, ts: Date.now() / 1000, source: "agentreins", project: q.project, session_id: q.session_id, agent_id: q.agent_id,
-      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: hideSecrets(q.detail).slice(0, 200), decision: choice === "stop" ? "stop" : yes ? "allow" : "deny",
+      agent_type: q.agent_type, type: "approval", tool: q.tool, summary: q.summary, decision: choice === "stop" ? "stop" : yes ? "allow" : "deny",
       reason: choice === "always" ? `Always allow ${q.always?.label ?? ""}`.trim() : choice === "stop" ? STOPPED : choice === "none" ? "Nobody answered, so it was told to try something else" : message,
     };
-    if (ev.reason) ev.reason = hideSecrets(ev.reason);
+    if (ev.reason) ev.reason = hideSecrets(ev.reason).slice(0, 600);
     ev.id = this.store.record(ev, null);
     this.pages.send({ kind: "event", event: ev });
   }

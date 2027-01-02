@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Store } from "../src/store.js";
 import type { AgentEvent, EventType } from "../src/events/normalize.js";
 import { tempDir } from "./helpers.js";
@@ -251,4 +254,64 @@ test("events older than 30 days are deleted at startup; sessions are kept", () =
   assert.deepEqual(second.project("shop").events.map((e: any) => e.summary), ["recent"]);
   assert.ok(second.session("s1"));
   second.close();
+});
+
+test("the page gets the newest brakes, can ask for older ones, and always knows how many there are", () => {
+  const s = new Store(":memory:"), ids: number[] = [];
+  assert.deepEqual([s.project("shop").brakes_total, s.project("shop").brakes_unmarked], [0, 0]);
+  for (let i = 0; i < 205; i++) {
+    const e = ev("tool_call", { tool: "Bash", summary: `call ${i}`, decision: "advise", reason: "Same call 4 times" });
+    e.id = s.record(e, null);
+    ids.push(s.saveBrake(e, "loop"));
+  }
+  const d = s.project("shop");
+  assert.deepEqual([d.brakes.length, d.brakes[0].summary, d.brakes_total, d.brakes_unmarked], [200, "call 204", 205, 205]);
+  const all = s.project("shop", 300, 0, undefined, 400).brakes;
+  assert.deepEqual([all.length, all.at(-1)!.summary], [205, "call 0"]);
+  s.markBrake(ids[0], "right");
+  assert.deepEqual([s.project("shop").brakes_total, s.project("shop").brakes_unmarked], [205, 204], "an old one that isn't sent counts too");
+});
+
+test("a sign of life is news about an agent at work, and nothing for the history", () => {
+  const s = new Store(":memory:"), start = ev("prompt");
+  s.record(start, null);
+  for (const agent_id of ["a1", "a2"]) s.record(ev("agent_start", { agent_id, ts: start.ts }), null);
+  s.record(ev("agent_stop", { agent_id: "a2", ts: start.ts + 1 }), null);
+  const now = start.ts + 3000, lines = s.project("shop", 300, 0, now).events.length;
+  assert.equal(agent(s, "a1", "s1", now).status, "quiet");
+  for (const id of ["a1", "a2"]) s.touch("s1", id, now - 5);
+  assert.deepEqual([agent(s, "a1", "s1", now).status, agent(s, "a2", "s1", now).status, agent(s, "a2", "s1", now).last_seen], ["running", "done", start.ts + 1], "whoever has finished stays finished");
+  assert.equal(s.project("shop", 300, 0, now).events.length, lines);
+  s.close();
+});
+
+test("only you can read the history, also one from an older version", { skip: process.platform === "win32" }, () => {
+  const path = join(tempDir(), "new", "h.db"), rights = (file: string) => (statSync(file).mode & 0o777).toString(8);
+  const open = () => { const s = new Store(path); s.record(ev("prompt", { summary: "secret plans" }), null); return s; };
+  const check = (s: Store) => { for (const f of readdirSync(dirname(path))) assert.equal(rights(join(dirname(path), f)), "600", f); s.close(); };
+  check(open());
+  assert.equal(rights(dirname(path)), "700");
+  chmodSync(path, 0o644);
+  check(open());
+});
+
+test("two offices can share one history: the second waits its turn, and loses nothing", async () => {
+  const path = join(tempDir(), "history.db"), s = new Store(path);
+  s.record(ev("prompt"), null);
+  // Another office that's in the middle of saving something.
+  const other = spawn(process.execPath, ["--no-warnings", "-e", `
+    const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(path)});
+    db.exec("BEGIN IMMEDIATE; UPDATE sessions SET last_seen = last_seen + 1");
+    console.log("saving");
+    setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
+  `], { stdio: ["ignore", "pipe", "inherit"] });
+  await once(other.stdout, "data");
+  s.record(ev("tool_call", { tool: "Bash" }), null);
+  assert.equal(s.project("shop").events.length, 2);
+  await once(other, "close");
+  s.close();
+});
+
+test("no query numbers its parameters: node:sqlite can't bind ?1 on Node 22.13", () => {
+  for (const file of ["store.ts", "report.ts"]) assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), /\?\d/, file);
 });

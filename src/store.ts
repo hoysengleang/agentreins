@@ -1,7 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentEvent, CostRecord } from "./events/normalize.js";
+import type { AgentEvent, BrakeKind, CostRecord } from "./events/normalize.js";
 import { NO_LIMITS, mergeLimits, type Limits, type Use } from "./hooks/guard.js";
 
 export type AgentStatus = "running" | "waiting" | "idle" | "done" | "stopped";
@@ -34,6 +34,8 @@ export type AgentRow = {
   /** The work clock stands still while an agent waits for you or has finished. */
   idle_since: number | null;
   idle_s: number;
+  /** What its lead asked it to do, in a few words. Null when that isn't certain. See hooks/handoffs.ts. */
+  task: string | null;
 };
 
 export type SessionRow = {
@@ -74,6 +76,27 @@ export type ProjectRow = {
   waiting_agents: number;
   cost_usd: number;
   last_seen: number;
+};
+
+/** Was it right to step in? Only the user can say. */
+export type Mark = "right" | "wrong";
+
+/**
+ * One time a brake stepped in, from its first word to the agent (`ts`) until it let go. `step` is how far it got, and
+ * `tool`, `summary` and `reason` come from the latest event it's about.
+ */
+export type BrakeRow = {
+  id: number;
+  ts: number;
+  session_id: string;
+  agent_id: string;
+  agent_type: string | null;
+  kind: BrakeKind;
+  step: "advise" | "ask" | "deny" | "stop";
+  mark: Mark | null;
+  tool: string | null;
+  summary: string | null;
+  reason: string | null;
 };
 
 const TABLES: Record<string, Record<string, string>> = {
@@ -129,6 +152,18 @@ const TABLES: Record<string, Record<string, string>> = {
     limit_told: "REAL",
     idle_since: "REAL",
     idle_s: "REAL NOT NULL DEFAULT 0",
+    task: "TEXT",
+  },
+  brakes: {
+    id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+    ts: "REAL NOT NULL",
+    project: "TEXT NOT NULL",
+    session_id: "TEXT NOT NULL",
+    agent_id: "TEXT NOT NULL",
+    kind: "TEXT NOT NULL",
+    step: "TEXT NOT NULL",
+    event_id: "INTEGER NOT NULL",
+    mark: "TEXT",
   },
   limits: {
     project: "TEXT PRIMARY KEY",
@@ -142,10 +177,27 @@ const EXTRA = `
 CREATE INDEX IF NOT EXISTS events_project ON events(project, id);
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, id);
 CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project, last_seen);
+CREATE INDEX IF NOT EXISTS agents_id ON agents(agent_id);
 `;
+
+/** How long to wait for another office that's just saving something. That takes about a millisecond, and agents wait along. */
+const BUSY_MS = 1000;
 
 /** Days of event history to keep. Sessions and agent totals are kept. */
 const RETENTION_DAYS = 30;
+
+/** Brakes with what they were about. Also what `agentreins report` reads. */
+export const BRAKES = `
+SELECT b.id, b.ts, b.session_id, b.agent_id, a.agent_type, b.kind, b.step, b.mark, e.tool, e.summary, e.reason
+FROM brakes b JOIN events e ON e.id = b.event_id LEFT JOIN agents a ON a.session_id = b.session_id AND a.agent_id = b.agent_id
+WHERE b.project = ?`;
+/** How many brakes the page gets, unless it asks for older ones too. */
+const BRAKES_SHOWN = 200;
+
+/** It holds your prompts and commands, so other people on this computer may not read it. SQLite gives the files beside it the same rights. */
+function onlyForYou(path: string): void {
+  for (const file of [path, path + "-wal", path + "-shm"]) try { if (existsSync(file)) chmodSync(file, 0o600); } catch { /* somebody else's file, or a drive without rights */ }
+}
 
 export class Store {
   private db: DatabaseSync;
@@ -154,15 +206,16 @@ export class Store {
   private defaultLimits: Limits;
 
   constructor(path: string, opts: { defaultBudget?: number | null; defaultLimits?: Limits } = {}) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
+    if (path !== ":memory:") onlyForYou(path);
     this.defaultBudget = opts.defaultBudget ?? null;
     this.defaultLimits = opts.defaultLimits ?? NO_LIMITS;
     // Every hook waits for its event to be saved, so saving has to be quick. With NORMAL a power cut can lose the
-    // last few events, but never damages the file.
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    // last few events, but never damages the file. Another office on another port may be writing to the same history.
+    this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;`);
     this.migrate();
-    this.sql(`DELETE FROM events WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
+    for (const table of ["events", "brakes"]) this.sql(`DELETE FROM ${table} WHERE ts < ?`).run(Date.now() / 1000 - RETENTION_DAYS * 86400);
   }
 
   /** A prepared statement, kept for next time. */
@@ -174,7 +227,7 @@ export class Store {
 
   /** Run several writes as one, which is both safer and several times faster. */
   private together<T>(work: () => T): T {
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE"); // take the turn to write now: after reading first, SQLite refuses at once instead of waiting
     try {
       const result = work();
       this.db.exec("COMMIT");
@@ -203,7 +256,7 @@ export class Store {
     return Boolean(this.sql(`SELECT 1 FROM sessions WHERE session_id = ?`).get(session_id));
   }
 
-  /** The folder Claude Code was last started in for this project, where its .claude/ settings live. */
+  /** The folder an agent was last started in for this project: the settings of its tools live there. */
   projectDir(project: string): string | null {
     const r = this
       .sql(`SELECT cwd FROM sessions WHERE project = ? AND cwd IS NOT NULL ORDER BY last_seen DESC LIMIT 1`)
@@ -211,13 +264,37 @@ export class Store {
     return r?.cwd ?? null;
   }
 
+  /** When each agent tool was last heard, in one project or anywhere: name -> seconds. */
+  heard(project: string | null): Record<string, number> {
+    const rows = this.sql(`SELECT source, MAX(last_seen) AS at FROM sessions WHERE (? IS NULL OR project = ?) AND source IS NOT NULL GROUP BY source`).all(project, project) as { source: string; at: number }[];
+    return Object.fromEntries(rows.map((r) => [r.source, r.at]));
+  }
+
   session(session_id: string): SessionRow | undefined {
     return this.sql(`SELECT * FROM sessions WHERE session_id = ?`).get(session_id) as SessionRow | undefined;
   }
 
-  private statusOf(session_id: string, agent_id: string): AgentStatus | undefined {
+  /** Undefined for an agent nobody has heard of. */
+  statusOf(session_id: string, agent_id: string): AgentStatus | undefined {
     const r = this.sql(`SELECT status FROM agents WHERE session_id = ? AND agent_id = ?`).get(session_id, agent_id) as { status: AgentStatus } | undefined;
     return r?.status;
+  }
+
+  /** The session of the lead, if this session is really one of its sub-agents. */
+  leadOf(session_id: string): string | undefined {
+    const r = this.sql(`SELECT session_id FROM agents WHERE agent_id = ? AND session_id != ? ORDER BY last_seen DESC LIMIT 1`).get(session_id ?? "", session_id ?? "") as { session_id: string } | undefined;
+    return r?.session_id;
+  }
+
+  /** The sub-agents of a team that haven't finished, oldest first. */
+  atWork(session_id: string): Pick<AgentRow, "agent_id" | "agent_type" | "task">[] {
+    return this.sql(`SELECT agent_id, agent_type, task FROM agents WHERE session_id = ? AND agent_id != 'main' AND status IN ('running', 'waiting') ORDER BY started`).all(session_id ?? "") as ReturnType<Store["atWork"]>;
+  }
+
+  /** An agent at work says it's still there. That's news, but nothing for the history. */
+  touch(session_id: string, agent_id: string, now = Date.now() / 1000): void {
+    this.sql(`UPDATE agents SET last_seen = ? WHERE session_id = ? AND agent_id = ? AND status IN ('running', 'waiting')`).run(now, session_id, agent_id);
+    this.sql(`UPDATE sessions SET last_seen = ? WHERE session_id = ? AND ended IS NULL`).run(now, session_id);
   }
 
   /** Save an event and update the session and agent it belongs to. Returns the event id. ui/timeline/replay.js mirrors these rules. */
@@ -275,6 +352,32 @@ export class Store {
         ev.hook ?? null, ev.tool ?? null, ev.summary ?? null, ev.decision ?? null, ev.reason ?? null,
       );
     return Number(r.lastInsertRowid);
+  }
+
+  /**
+   * A brake stepped in with saved event `ev`, or went a step further if it's `known`. One row per brake, however many
+   * steps it takes, so the user has to say only once whether it was right. Returns its id.
+   */
+  saveBrake(ev: AgentEvent, kind: BrakeKind, known?: number): number {
+    const step = ev.decision ?? "ask", event = ev.id!;
+    if (known != null) {
+      this.sql(`UPDATE brakes SET step = ?, event_id = ? WHERE id = ?`).run(step, event, known);
+      return known;
+    }
+    const r = this.sql(`INSERT INTO brakes (ts, project, session_id, agent_id, kind, step, event_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(ev.ts, ev.project, ev.session_id, ev.agent_id, kind, step, event);
+    return Number(r.lastInsertRowid);
+  }
+
+  /** The latest brake of this kind for an agent. */
+  lastBrake(session_id: string, agent_id: string, kind: BrakeKind): number | undefined {
+    const r = this.sql(`SELECT id FROM brakes WHERE session_id = ? AND agent_id = ? AND kind = ? ORDER BY id DESC LIMIT 1`).get(session_id, agent_id, kind) as { id: number } | undefined;
+    return r?.id;
+  }
+
+  /** The user says whether a brake was right. Null takes the mark back. Returns false if there's no such brake. */
+  markBrake(id: number, mark: Mark | null): boolean {
+    return Number(this.sql(`UPDATE brakes SET mark = ? WHERE id = ?`).run(mark, id).changes) > 0;
   }
 
   /** Add one model request's tokens and cost. Ignored for sessions agentreins hasn't seen through hooks. */
@@ -407,6 +510,11 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
+  /** What a sub-agent was asked to do. */
+  setTask(session_id: string, agent_id: string, task: string): void {
+    this.sql(`UPDATE agents SET task = ? WHERE session_id = ? AND agent_id = ?`).run(task, session_id, agent_id);
+  }
+
   /** `keep` leaves the stop in force, for tools that can only be refused one call at a time. */
   markStopped(session_id: string, agent_id: string, keep = false): void {
     this
@@ -436,8 +544,9 @@ export class Store {
   }
 
   /** One project for the page. `after` leaves out events the page already has. */
-  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000) {
+  project(project: string, eventLimit = 300, after = 0, now = Date.now() / 1000, brakeLimit = BRAKES_SHOWN) {
     const limits = this.projectLimits(project);
+    const brakes = this.sql(`SELECT COUNT(*) AS total, COALESCE(SUM(mark IS NULL), 0) AS unmarked FROM brakes WHERE project = ?`).get(project) as { total: number; unmarked: number };
     const sessions = this
       .sql(
         `SELECT s.*, (SELECT summary FROM events e WHERE e.session_id = s.session_id AND e.type = 'prompt' AND e.summary IS NOT NULL ORDER BY e.id LIMIT 1) AS task
@@ -460,6 +569,9 @@ export class Store {
       limits,
       sessions: sessions.map((s): TeamRow & { agents: AgentView[] } => ({ ...s, estimated: isEstimated(s.source), agents: bySession.get(s.session_id) ?? [] })),
       events,
+      brakes: this.sql(`${BRAKES} ORDER BY b.id DESC LIMIT ?`).all(project, brakeLimit) as BrakeRow[],
+      brakes_total: brakes.total,
+      brakes_unmarked: brakes.unmarked,
       has_more: after > 0 && events.length === eventLimit,
     };
   }

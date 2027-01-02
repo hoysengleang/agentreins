@@ -4,7 +4,7 @@
 //   npm run bench -- 500000           more history
 //   npm run bench -- 100000 ../old    another build, to compare (a folder with dist/ and ui/)
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,8 +15,11 @@ const build = resolve(process.argv[3] ?? ".");
 const PROJECTS = 15, PER_SESSION = 400, port = 7900 + Math.floor(Math.random() * 90);
 const dir = mkdtempSync(join(tmpdir(), "agentreins-bench-")), db = join(dir, "bench.db");
 
+/** The office page's. Versions before 0.2.0 have none. */
+const key = () => { try { return readFileSync(join(dir, ".agentreins", "key"), "utf8").trim(); } catch { return ""; } };
+
 await fill();
-const server = spawn(process.execPath, [join(build, "dist/cli.js"), "--port", String(port), "--db", db], { stdio: "ignore" });
+const server = spawn(process.execPath, [join(build, "dist/cli.js"), "--port", String(port), "--db", db], { stdio: "ignore", env: { ...process.env, HOME: dir, USERPROFILE: dir } }); // so it makes its own key
 try {
   await ready();
   const fresh = new http.Agent({ keepAlive: false }), kept = new http.Agent({ keepAlive: true });
@@ -65,7 +68,7 @@ async function ready() {
 
 function call(method, path, agent, body) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, method, path, agent, headers: { "content-type": "application/json" } }, (res) => res.on("end", resolve).resume());
+    const req = http.request({ host: "127.0.0.1", port, method, path, agent, headers: { "content-type": "application/json", authorization: `Bearer ${key()}` } }, (res) => res.on("end", resolve).resume());
     req.on("error", reject);
     req.end(body && JSON.stringify(body));
   });

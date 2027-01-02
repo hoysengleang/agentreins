@@ -1,8 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { bold, dim, rows, RUN } from "../term.js";
-import { writeJsonAtomic } from "./files.js";
+import { readSettings, writeJsonAtomic } from "./files.js";
 
 /**
  * Claude Code ignores telemetry variables in a project's .claude/settings*.json, so cost tracking
@@ -25,28 +24,19 @@ export function userSettingsPath(): string {
   return join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json");
 }
 
-function read(file: string): any {
-  if (!existsSync(file)) return {};
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    throw new Error(`${file} is not valid JSON. Fix it first; agentreins won't overwrite it.`);
-  }
-}
-
 function isOurs(env: Record<string, unknown>): boolean {
   return typeof env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT === "string" && OUR_ENDPOINT.test(env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT);
 }
 
 /** Where Claude Code's costs go: the port of an office, "other" for someone else's telemetry, or null when it's off. */
 export function costTarget(file = userSettingsPath()): number | "other" | null {
-  const env = read(file).env ?? {};
+  const env = readSettings(file).env ?? {};
   if (isOurs(env)) return Number(new URL(env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT).port);
   return Object.keys(env).some((k) => k.startsWith("OTEL_") || k === "CLAUDE_CODE_ENABLE_TELEMETRY") ? "other" : null;
 }
 
 export function costOn(port: number, file = userSettingsPath()): void {
-  const settings = read(file);
+  const settings = readSettings(file);
   const env: Record<string, unknown> = (settings.env ??= {});
   const wanted = telemetryEnv(port);
 
@@ -73,7 +63,7 @@ export function costOn(port: number, file = userSettingsPath()): void {
 }
 
 export function costOff(file = userSettingsPath()): void {
-  const settings = read(file);
+  const settings = readSettings(file);
   const env = settings.env as Record<string, unknown> | undefined;
   if (!env || !isOurs(env)) {
     console.log(`agentreins cost tracking isn't set in ${file}; nothing to remove.`);

@@ -1,7 +1,7 @@
 {
   "name": "agentreins-office",
-  "version": "0.1.7",
-  "description": "See every sub-agent. Stop the one that's running away. A live local office for Claude Code and Codex, with limits per sub-agent, a loop brake, approvals and replay.",
+  "version": "0.2.0",
+  "description": "See every sub-agent. Stop the one that's running away. A live local office for Claude Code, Codex, OpenCode or any other coding agent, with limits per sub-agent, a loop brake, approvals and replay.",
   "scripts": {
     "start": "node dist/cli.js",
     "dev": "tsx src/cli.ts",
@@ -17,6 +17,14 @@
   "keywords": [
     "claude-code",
     "codex",
+    "opencode",
+    "hermes-agent",
+    "gemini-cli",
+    "cursor",
+    "copilot-cli",
+    "qwen-code",
+    "goose",
+    "local-llm",
     "sub-agents",
     "ai-agents",
     "coding-agents",
@@ -40,6 +48,7 @@
     "agentreins": "dist/cli.js"
   },
   "files": [
+    "connectors",
     "dist",
     "ui"
   ],

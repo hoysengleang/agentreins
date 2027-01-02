@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cautions } from "../../ui/lib/cautions.js";
-import { STATUS, activityOf, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
+import { visible } from "../../ui/lib/visible.js";
+import { STATUS, activityOf, brakeText, deskSpend, spent, doing, doingNow, money, roleName, teamNames, teamTitle } from "../../ui/lib/labels.js";
 import { appendEvents, lanesOf, officeAt } from "../../ui/timeline/replay.js";
 import { QUIET_AFTER, Store } from "../../src/store.js";
 import type { AgentEvent, EventType } from "../../src/events/normalize.js";
@@ -47,6 +48,14 @@ test("risky commands get a plain warning", () => {
     ["cat .docker/config.json", ["Touches .docker/config.json"]],
     ["cat .kube/config", ["Touches .kube/config"]],
     ["cat .codex/hooks.json", ["Touches .codex/hooks.json"]],
+    ["cat .gemini/settings.json", ["Touches .gemini/settings.json"]],
+    ["cat .cursor/hooks.json", ["Touches .cursor/hooks.json"]],
+    ["cat ~/.hermes/.env", ["Touches .hermes/.env"]],
+    ["cp evil.js .opencode/plugins/evil.js", ["Touches .opencode/plugins/evil.js"]],
+    ["cat opencode.json", ["Touches opencode.json"]],
+    ["cat .factory/settings.local.json", ["Touches .factory/settings.local.json"]],
+    ["cat .agents/plugins/x/hooks/hooks.json", ["Touches .agents/plugins/x/hooks/hooks.json"]],
+    ["cat .github/hooks/x.json", ["Touches .github/hooks/x.json"]],
   ];
   for (const [command, expected] of cases) assert.deepEqual(cautions("Bash", command), expected, command);
   assert.deepEqual(cautions("Edit", "/home/a/shop/.github/workflows/ci.yml"), ["Touches .github/workflows"]);
@@ -59,6 +68,38 @@ test("everyday commands don't get one", () => {
   }
   assert.deepEqual(cautions("Read", "src/rm -rf notes.md"), []); // command patterns are for commands only
   assert.deepEqual(cautions(undefined, undefined), []);
+});
+
+test("what a command is called with counts too", () => {
+  assert.deepEqual(cautions("Bash", "npm test", "timeout: 5\ndangerouslyDisableSandbox: true"), ["Runs outside the sandbox"]);
+  assert.deepEqual(cautions("Bash", "npm test", "dangerouslyDisableSandbox: false"), []);
+  assert.deepEqual(cautions("mcp__fs__copy", "from: a", "to: /home/a/.ssh/config"), ["Touches .ssh"]);
+});
+
+test("a command of any length is looked through quickly", () => {
+  for (const part of ["curl ", "scp x", "rsync x ", "git push ", "git commit ", "find ", "docker compose down ", "docker compose ", "docker system prune ", "curl x | ", "curl |", "sh ", "rm ", ";", "git  ", "mysqladmin ", "redis-cli ", "a.", "..", "= ", "git\t"]) {
+    const long = part.repeat(Math.ceil(20_000 / part.length)).slice(0, 20_000), began = performance.now(); // the most a card shows
+    cautions("Bash", long, long);
+    const ms = performance.now() - began;
+    assert.ok(ms < 500, `${part}: ${Math.round(ms)} ms`);
+  }
+});
+
+test("what you read on a request is what you approve: hidden characters are written out", () => {
+  const cases: [string, string][] = [
+    ["ls -la\n\tcd src", "ls -la\n\tcd src"],
+    ["a\r\nb\rc", "a\nb‹U+000D›c"],
+    ["echo \u202egnp.exe", "echo ‹U+202E›gnp.exe"],
+    ["rm\u200b -rf", "rm‹U+200B› -rf"],
+    ["so\u00adft fil\u3164ler", "so‹U+00AD›ft fil‹U+3164›ler"],
+    ["\u001b[8mhidden", "‹U+001B›[8mhidden"],
+    ["ok\u{e0061}\u{e0062}", "ok‹U+E0061›‹U+E0062›"],
+    ["// harmless\u2028evil()", "// harmless‹U+2028›evil()"],
+    ["שלום\u202eabc", "שלום‹U+202E›abc"],
+    ["", ""],
+  ];
+  for (const [text, shown] of cases) assert.equal(visible(text), shown);
+  for (const text of ["👩‍💻 ❤️ 🇰🇭", "ខ្មែរ\u200bភាសា", "می\u200cخواهم", "naïve – “quoted”"]) assert.equal(visible(text), text, "these need theirs");
 });
 
 test("every sub-agent in a team gets its own first name and keeps it", () => {
@@ -89,6 +130,7 @@ test("Codex dollars are marked as an estimate, and tokens stand in when there is
   assert.equal(deskSpend({ ...codex, cost_usd: 0 })?.text, "88.5k tokens");
   assert.equal(deskSpend({ estimated: true, cost_usd: 0, limits: null }), null);
   assert.deepEqual([spent(1.5, true), spent(1.5, false), spent(0, true)], ["~$1.50", "$1.50", "$0"]);
+  assert.equal(deskSpend({ ...codex, estimated: false, cost_usd: 0 })?.text, "88.5k tokens", "a model on your own computer has no price either");
 });
 
 test("labels say what an agent is doing", () => {
@@ -96,13 +138,23 @@ test("labels say what an agent is doing", () => {
   assert.equal(roleName(a), "General");
   assert.equal(roleName({ agent_id: "main" }), "Lead");
   assert.equal(roleName({ agent_id: "a2", agent_type: "test-runner" }), "test-runner");
+  for (const [type, name] of [["general", "General"], ["generalPurpose", "General"], ["explore", "Explore"], ["explorer", "Explore"], ["plan", "Planner"], ["constructor", "constructor"], [null, "Helper"]]) assert.equal(roleName({ agent_id: "a2", agent_type: type }), name, String(type));
   assert.equal(doing(a), "Editing total.ts");
   assert.equal(doing({ ...a, last_tool: "Bash", last_summary: "npm test" }), "$ npm test");
+  assert.equal(doing({ ...a, last_tool: "spawn_agent", last_summary: "Read the note" }), "Handing off: Read the note");
+  assert.equal(doing({ ...a, last_tool: "wait_agent", last_summary: null }), "Waiting for its sub-agents");
   assert.equal(doing({ ...a, status: "waiting", last_tool: "Bash", last_summary: "npm test" }), "Needs your OK: Bash npm test");
   assert.equal(doingNow({ ...a, status: "done" }), "Finished");
   assert.equal(teamTitle({ session_id: "7f3a91c2", task: null }), "Team 7f3a");
   assert.equal(teamTitle({ session_id: "7f3a91c2", task: "Fix the cart" }), "Fix the cart");
   assert.deepEqual([12.345, 0.05, 0.0012].map(money), ["$12.35", "$0.050", "$0.0012"]);
+});
+
+test("a brake says how far it went and why", () => {
+  const loop = { kind: "loop", step: "ask", tool: "Bash", summary: "npm test", reason: "Same call 8 times", mark: null };
+  const limit = { kind: "limit", step: "deny", tool: "Read", summary: "src/cart.ts", reason: "Reached its limit of 40 tool calls, asked to report", mark: "right" };
+  assert.deepEqual(brakeText(loop), { what: "Asked you", why: "Same call 8 times: Bash npm test" });
+  assert.deepEqual(brakeText(limit), { what: "Refused", why: "Reached its limit of 40 tool calls, asked to report" }, "a limit isn't about that one file");
 });
 
 const DAY: AgentEvent[] = [
@@ -132,7 +184,7 @@ test("replay shows the same office the server stored, at every step", () => {
     if (e.decision === "stop") store.markStopped(e.session_id, e.agent_id); // as the server does
     const [saved] = store.project("shop", 300, 0, e.ts).sessions, [replayed] = officeAt(DAY, e.ts, QUIET_AFTER).sessions;
     assert.deepEqual(replayed.agents.map(pick).sort(byId), saved.agents.map(pick).sort(byId), `after ${e.type} at ${e.ts}`);
-    assert.deepEqual([replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.task, saved.ended, saved.started, saved.last_seen]);
+    assert.deepEqual([replayed.source, replayed.task, replayed.ended, replayed.started, replayed.last_seen], [saved.source, saved.task, saved.ended, saved.started, saved.last_seen]);
   }
 });
 

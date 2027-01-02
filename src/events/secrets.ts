@@ -30,6 +30,41 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(?:sk-[\w-]{20,}|[sr]k_(?:live|test)_\w{10,}|whsec_\w{10,}|gh[opsur]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|npm_\w{30,}|hf_\w{20,}|xox[abeprs]-[\w-]{10,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?)/g, HIDDEN],
 ];
 
+/** Where a block of text begins in a command: after <<EOF or <<'EOF', or PowerShell's @' at the end of a line. */
+const BLOCK = /(?<!<)<<(?!<)-?[ \t]*(?:(["'])(.{1,100}?)\1|\\?([\w.+-]{1,100}))|@(["'])[ \t]*$/g;
+/** Finding the end of a block means reading on, so an odd command gets only this many. */
+const MAX_BLOCKS = 10;
+
+/** The same command without the blocks of text in it. Agents write files that way, and what's in a file isn't saved. */
+export function withoutBlocks(command: string): string {
+  if (!command.includes("\n")) return command;
+  const lines = command.split(/\r?\n/), out: string[] = [];
+  let blocks = 0;
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]);
+    for (const [, , quoted, bare, here] of lines[i].matchAll(BLOCK)) {
+      if (++blocks > MAX_BLOCKS) return [...out, "…"].join("\n");
+      const end = endOf(lines, i + 1, here ? here + "@" : quoted ?? bare);
+      if (!end && bare) continue; // a shift, like 1 << 4
+      out.push("…", ...(end ? [lines[end]] : []));
+      i = end || lines.length;
+    }
+  }
+  return out.join("\n");
+}
+
+/** The line with only the tag on it. Or else one that starts with it: bash -c "cat <<EOF … EOF" ends in EOF". 0 if there's none. */
+function endOf(lines: string[], from: number, tag: string): number {
+  let loose = 0;
+  for (let n = from; n < lines.length; n++) {
+    if (!lines[n].includes(tag)) continue;
+    if (lines[n].replace(/^\t+/, "") === tag) return n;
+    const line = lines[n].trimStart();
+    if (!loose && line.startsWith(tag) && !/^[\w.+-]/.test(line.slice(tag.length))) loose = n;
+  }
+  return loose;
+}
+
 /** The same text with the secrets it recognises replaced by ***. */
 export function hideSecrets(text: string): string {
   let out = text;

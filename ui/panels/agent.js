@@ -1,9 +1,10 @@
 // Right side, below the requests: the selected agent, and its wardrobe.
 import { h, icon, render, $ } from "../lib/dom.js";
 import { STATUS, ago, clock, doing, lasted, roleName, spent, teamTitle, tokens, whatOf, toneOf } from "../lib/labels.js";
+import { needsCostOn, toolName } from "../lib/tools.js";
 import { baseLook, SKINS, HAIRS, SHIRTS, STYLES } from "../office/people.js";
 import { state, find, keyOf, nameOf } from "../state.js";
-import { face } from "./parts.js";
+import { face, person } from "./parts.js";
 import { agentLimits } from "./limits.js";
 
 export function renderCard() {
@@ -14,11 +15,11 @@ export function renderCard() {
   const steps = state.shown.events.filter((e) => e.session_id === s.session_id && e.agent_id === a.agent_id && e.type !== "tool_result").slice(0, 12);
   const full = [a.last_tool, a.last_summary].filter(Boolean).join("  ");
   render($("card"), h("article", { class: "agent", "data-key": key },
-    h("header", {}, h("span", { class: "portrait" }, face(s, a, "body")),
-      h("div", {}, h("h2", {}, [nameOf(s, a), roleName(a)].filter(Boolean).join(", ")), h("p", { class: "status " + a.status }, STATUS[a.status] ?? a.status), h("p", {}, a.agent_id === "main" ? teamTitle(s) : `Sub-agent ${a.agent_id.slice(0, 8)}`)),
+    h("header", {}, h("span", { class: "portrait" }, state.mode === "board" ? person(s, a, key, state.habits.get(key)?.habit ?? "done", { size: 176, tie: state.habits.get(key)?.tie }) : face(s, a, "body")),
+      h("div", {}, h("h2", {}, [nameOf(s, a), roleName(a)].filter(Boolean).join(", ")), h("p", { class: "status " + a.status }, STATUS[a.status] ?? a.status), h("p", {}, a.agent_id === "main" ? teamTitle(s) : a.task ?? `Sub-agent ${a.agent_id.slice(0, 8)}`)),
       h("button", { type: "button", class: "tool", "data-act": "closeCard", "aria-label": "Close" }, icon("close"))),
     quiet || a.status === "running" || a.status === "waiting" ? h("p", { class: "now" }, h("b", {}, quiet ? "Last step" : a.status !== "waiting" ? "Now" : a.last_type === "loop" ? "Going in circles" : "Waiting for you"), h("code", {}, full || doing(a, state.shown.now))) : null,
-    h("dl", {}, fact("Tool calls", a.tool_calls), state.replay ? null : [fact("Spent", a.cost_usd ? spent(a.cost_usd, a.estimated) : a.estimated && a.output_tokens ? "No price known" : "Not tracked"), a.output_tokens ? [fact("Tokens in", tokens(a.input_tokens)), fact("Tokens out", tokens(a.output_tokens)), fact("From cache", tokens(a.cache_read_tokens))] : null, a.model ? fact("Model", a.model) : null],
+    h("dl", {}, fact("Runs in", toolName(s.source)), fact("Tool calls", a.tool_calls), state.replay ? null : [fact("Spent", a.cost_usd ? spent(a.cost_usd, a.estimated) : a.output_tokens ? "No price known" : needsCostOn(s.source) ? "Not tracked" : "It doesn't say"), a.output_tokens ? [fact("Tokens in", tokens(a.input_tokens)), fact("Tokens out", tokens(a.output_tokens)), fact("From cache", tokens(a.cache_read_tokens))] : null, a.model ? fact("Model", a.model) : null],
       quiet ? fact("Last news", ago(state.shown.now - a.last_seen)) : fact(active ? "Here for" : "Was here", lasted((active ? state.shown.now : a.last_seen) - a.started))),
     !state.replay && a.estimated && a.cost_usd ? h("p", { class: "hint" }, "An estimate: its tokens at OpenAI's API prices. A ChatGPT plan isn't billed this way.") : null,
     state.replay ? null : agentLimits(s, a, key, active),

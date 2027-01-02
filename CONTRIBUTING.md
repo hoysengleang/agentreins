@@ -4,7 +4,7 @@ Thanks for taking a look. agentreins is small on purpose: a local server, a SQLi
 
 ## Before you start
 
-- **Bug?** Open an issue with the bug template. Versions matter a lot here (Claude Code or Codex, Node, OS), so please fill them in.
+- **Bug?** Open an issue with the bug template. Versions matter a lot here (your agent, Node, OS), so please fill them in.
 - **New feature?** Open an issue first and describe what you want to do. What's in and out of scope for now is in [docs/SCOPE.md](docs/SCOPE.md). A short chat before coding saves you from writing a PR that can't be merged.
 - **Security problem?** Don't open a public issue. See [SECURITY.md](SECURITY.md).
 - **Small fixes** (typos, docs, clear bugs with a test) can go straight to a PR.
@@ -31,11 +31,17 @@ npm run dev -- --port 7799 --db /tmp/agentreins-dev.db
 
 # terminal 2: hook up a scratch project
 mkdir -p /tmp/scratch && cd /tmp/scratch
-npx tsx /path/to/agentreins/src/cli.ts init --port 7799
+npx tsx /path/to/agentreins/src/cli.ts init --port 7799 --agent claude
 claude
 ```
 
-Ask Claude for something that starts a sub-agent ("use an Explore agent to list the files here") and you should see it walk in. When you're done, `npx tsx /path/to/agentreins/src/cli.ts remove` in the scratch project takes the hooks out again. For Codex, add `--codex` to both.
+Ask Claude for something that starts a sub-agent ("use an Explore agent to list the files here") and you should see it walk in. When you're done, `npx tsx /path/to/agentreins/src/cli.ts remove` in the scratch project takes the hooks out again. Any other agent works the same way: `--agent codex`, `opencode`, `hermes` and so on.
+
+No agent at hand? Send its events yourself, see [docs/CONNECT.md](docs/CONNECT.md):
+
+```bash
+curl http://127.0.0.1:7799/hooks/any -d '{"event": "prompt", "agent": "me", "project": "scratch", "text": "Hello"}'
+```
 
 Only run `cost on` if you're working on telemetry: it edits your global `~/.claude/settings.json` (and `cost off` puts it back exactly).
 
@@ -56,17 +62,18 @@ These are what keep agentreins safe to install. A PR that breaks one of them wil
 
 - **No runtime dependencies.** Node's standard library only. Dev dependencies are fine when they earn their place.
 - **Local only.** The server listens on `127.0.0.1` and checks `Host` and `Origin`. No cloud calls, accounts or analytics.
-- **Fail open.** If agentreins is down or slow, Claude Code and Codex must carry on as normal, without error messages.
+- **Fail open.** If agentreins is down or slow, every agent must carry on as normal, without error messages.
+- **Any agent.** Words on the page and in the terminal name a tool only when they're about that tool. Say in the docs what was tried with the real one and what wasn't.
 - **Never throw work away.** Before an agent is stopped by a limit, it gets the chance to report.
 - **Store as little as possible.** No file contents, tool output or account details. See "What it stores" in the README and update it if you change what's kept.
 - **Leave the user's settings as you found them.** `init`/`remove` and `cost on`/`off` only touch what they added. If you change them, add a test that the file round-trips.
-- **The look:** a natural, classic isometric office (paper, ink, bottle green, eucalyptus, oak, amber, serif headings, normal-proportion people), by day and by night. Not pixel art, not a generic SaaS dashboard.
+- **The look:** a natural, classic isometric office (paper, ink, bottle green, eucalyptus, oak, amber, normal-proportion people), by day and by night. Not pixel art, not a generic SaaS dashboard.
 
 ## Making a change
 
 1. Branch from `main`.
 2. Keep the change focused: one fix or feature per PR.
-3. Add or update tests for anything in `src/`; `test/` has the same folders. Tests must not need the network, Claude Code or Codex; use the helpers in `test/helpers.ts` for temp folders.
+3. Add or update tests for anything in `src/`; `test/` has the same folders. Tests must not need the network or any agent; use the helpers in `test/helpers.ts` for temp folders.
 4. For UI changes, open `/?demo` in day and night (`&theme=day`, `&theme=night`) and at phone width, and add a screenshot to the PR. The server reads `ui/` once, so restart it after an edit. If you change the rules in `Store.record()`, change `ui/timeline/replay.js` too; a test compares them.
 5. Run the same checks CI runs:
 

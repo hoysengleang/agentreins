@@ -1,15 +1,14 @@
 import { basename } from "node:path";
-import { hideSecrets } from "./secrets.js";
-
-/** The coding tools agentreins listens to. */
-export type AgentTool = "claude-code" | "codex";
+import { hideSecrets, withoutBlocks } from "./secrets.js";
+import { among, folder, idOf, plain, word } from "./words.js";
 
 /** Event format v0: one shape for every connector. */
 export type AgentEvent = {
   v: 0;
   id?: number;
   ts: number;
-  source: AgentTool | "agentreins";
+  /** Which agent tool: an id from tools.ts, or the name an own agent gave itself. "agentreins" for what the office did. */
+  source: string;
   project: string;
   session_id: string;
   agent_id: string;
@@ -20,7 +19,11 @@ export type AgentEvent = {
   summary?: string;
   decision?: "allow" | "advise" | "deny" | "stop" | null;
   reason?: string;
+  /** Set when a brake steps in. `first`: it hasn't said anything to this agent about this yet. Saved as a brake of its own, see Store.saveBrake(). */
+  brake?: { kind: BrakeKind; first: boolean };
 };
+
+export type BrakeKind = "loop" | "limit" | "budget";
 
 export type EventType =
   | "prompt"
@@ -56,21 +59,21 @@ export const CODEX_HOOK_EVENTS = CLAUDE_HOOK_EVENTS.filter((e) => e !== "PostToo
 
 const MAX_SUMMARY = 200;
 
-/** Turn a hook's JSON into an event. Claude Code and Codex send the same fields. */
-export function normalizeHook(raw: any, source: AgentTool, projectOverride?: string): AgentEvent {
-  const hook = typeof raw?.hook_event_name === "string" ? raw.hook_event_name : undefined;
+/** Turn a hook's JSON into an event. The fields are Claude Code's; dialects.ts brings what other tools send into that shape. */
+export function normalizeHook(raw: any, source: string, projectOverride?: string): AgentEvent {
+  const hook = word(raw?.hook_event_name), cwd = folder(raw?.cwd);
   return {
     v: 0,
     ts: Date.now() / 1000,
     source,
-    project: cleanProject(projectOverride) ?? cleanProject(raw?.cwd ? basename(raw.cwd) : undefined) ?? "unknown",
-    session_id: str(raw?.session_id) ?? "unknown",
-    agent_id: str(raw?.agent_id) ?? "main",
-    agent_type: str(raw?.agent_type),
-    type: (!isReport(raw) && hook && TYPE_BY_HOOK[hook]) || "other",
+    project: word(projectOverride) ?? word(cwd && basename(cwd)) ?? "unknown",
+    session_id: idOf(str(raw?.session_id)) ?? "unknown",
+    agent_id: idOf(str(raw?.agent_id)) ?? "main",
+    agent_type: word(raw?.agent_type),
+    type: (!isReport(raw) && among(TYPE_BY_HOOK, hook ?? "")) || "other",
     hook,
-    tool: str(raw?.tool_name),
-    summary: relativize(summarize(raw), str(raw?.cwd)),
+    tool: word(raw?.tool_name, 200),
+    summary: relativize(summarize(raw), cwd ?? undefined),
   };
 }
 
@@ -87,16 +90,16 @@ export function summarize(raw: any): string | undefined {
   if (raw.tool_name === "apply_patch") return clip(patchedFiles(str(input.command)));
   for (const key of ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "subagent_type", "path"]) {
     const v = str(input[key]);
-    if (v) return clip(v);
+    if (v) return clip(key === "command" ? withoutBlocks(v) : v);
   }
   const first = Object.values(input).find((v) => typeof v === "string") as string | undefined;
   return clip(first);
 }
 
-/** The files a Codex patch touches: its text is long, and the names say it better. */
+/** The files a patch touches, in Codex's way of writing one or else git's. What it changes in them isn't saved. */
 function patchedFiles(patch: string | undefined): string | undefined {
-  const files = [...(patch ?? "").matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1].trim());
-  return files.length ? files.join(", ") : patch;
+  const files = (line: RegExp) => [...(patch ?? "").matchAll(line)].map((m) => m[1].trim()).join(", ");
+  return files(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm) || files(/^\+\+\+ (?:b\/)?(.+)$/gm) || undefined;
 }
 
 /** Show paths inside the project as relative paths, so the interesting part fits on one line. */
@@ -107,20 +110,15 @@ function relativize(summary: string | undefined, cwd: string | undefined): strin
   return summary.split(base).join("");
 }
 
-function clip(s: string | undefined): string | undefined {
-  if (!s) return undefined;
-  const one = hideSecrets(s.replace(/\s+/g, " ").trim()); // before it's cut, or half a password is left over
+/** On one line, not too long, and without passwords. */
+export function clip(s: unknown): string | undefined {
+  if (typeof s !== "string" || !s) return undefined;
+  const one = hideSecrets(plain(s).replace(/\s+/g, " ").trim()); // before it's cut, or half a password is left over
   return one.length > MAX_SUMMARY ? one.slice(0, MAX_SUMMARY - 1) + "…" : one;
 }
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
-}
-
-function cleanProject(p: string | undefined): string | undefined {
-  if (!p) return undefined;
-  const c = p.trim().slice(0, 100);
-  return c.length > 0 ? c : undefined;
 }
 
 export type CostRecord = {
@@ -150,12 +148,12 @@ export function costsFromOtlp(body: any): CostRecord[] {
           a[kv?.key] = v.stringValue ?? v.intValue ?? v.doubleValue ?? v.boolValue;
         }
         if (a["event.name"] !== "api_request") continue;
-        const session_id = str(a["session.id"]);
+        const session_id = idOf(str(a["session.id"]));
         if (!session_id) continue;
         out.push({
           session_id,
-          agent_id: str(a["agent_id"]) ?? "main",
-          model: str(a["model"]),
+          agent_id: idOf(str(a["agent_id"])) ?? "main",
+          model: word(a["model"]),
           cost_usd: num(a["cost_usd"]),
           input_tokens: num(a["input_tokens"]),
           output_tokens: num(a["output_tokens"]),

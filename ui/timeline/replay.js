@@ -17,7 +17,7 @@ export const emptyState = () => new Map();
 export function applyEvent(state, ev) {
   let entry = state.get(ev.session_id);
   if (!entry) {
-    entry = { session: { session_id: ev.session_id, project: ev.project, started: ev.ts, last_seen: ev.ts, ended: null, stop_requested: 0, cost_usd: 0, budget_usd: null, task: null }, agents: new Map() };
+    entry = { session: { session_id: ev.session_id, source: ev.source, project: ev.project, started: ev.ts, last_seen: ev.ts, ended: null, stop_requested: 0, cost_usd: 0, budget_usd: null, task: null }, agents: new Map() };
     state.set(ev.session_id, entry);
   }
   const s = entry.session;
