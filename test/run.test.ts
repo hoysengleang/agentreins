@@ -101,7 +101,9 @@ test("on the command line, everything after the command is its own", async () =>
     cli("run", "--port", port, "node", file, "--port", "1", "-v"), cli("--port", port, "run", "--name", "Echo", "--project", "words", "--", "node", file, "--", "a b"), cli("run"), cli("run", "--nmae", "x"),
   ]);
   assert.deepEqual([plain.code, plain.out, dashes.code, dashes.out], [4, "--port 1 -v", 4, "-- a b"]);
-  assert.deepEqual([(await o.team("words")).source, /echo\.js -- ['"]a b['"]$/.test((await o.team("words")).task)], ["Echo", true]);
+  const words = await o.team("words");
+  assert.equal(words.source, "Echo");
+  assert.match(words.task, /echo\.js['"]? -- ['"]a b['"]$/); // the path is quoted too if it has a ~ in it, like RUNNER~1
   assert.deepEqual([none.code, typo.code], [1, 1]);
   assert.match(none.err, /say what to run/);
   assert.match(typo.err, /Unknown option '--nmae'/);

@@ -166,7 +166,7 @@ test("an office from another version, or something else on the port, is recognis
 });
 
 test("an office with another key is another user's, and doctor says so instead of guessing", async () => {
-  init({ dir, port, shared: false, codex: false } as any);
+  init({ dir, port, shared: false, agents: ["claude"] });
   const [unsure, sure] = [await look({ key: null }), await look({ key: "another-key-entirely-00" })];
   assert.deepEqual([get(unsure, "Office")!.state, get(sure, "Office")!.state], ["note", "problem"]);
   assert.match(get(unsure, "Office")!.text, /its key isn't the one in your home folder/);

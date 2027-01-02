@@ -266,7 +266,7 @@ export class Store {
 
   /** When each agent tool was last heard, in one project or anywhere: name -> seconds. */
   heard(project: string | null): Record<string, number> {
-    const rows = this.sql(`SELECT source, MAX(last_seen) AS at FROM sessions WHERE (?1 IS NULL OR project = ?1) AND source IS NOT NULL GROUP BY source`).all(project) as { source: string; at: number }[];
+    const rows = this.sql(`SELECT source, MAX(last_seen) AS at FROM sessions WHERE (? IS NULL OR project = ?) AND source IS NOT NULL GROUP BY source`).all(project, project) as { source: string; at: number }[];
     return Object.fromEntries(rows.map((r) => [r.source, r.at]));
   }
 

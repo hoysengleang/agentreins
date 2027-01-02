@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, readdirSync, statSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Store } from "../src/store.js";
 import type { AgentEvent, EventType } from "../src/events/normalize.js";
@@ -310,4 +310,8 @@ test("two offices can share one history: the second waits its turn, and loses no
   assert.equal(s.project("shop").events.length, 2);
   await once(other, "close");
   s.close();
+});
+
+test("no query numbers its parameters: node:sqlite can't bind ?1 on Node 22.13", () => {
+  for (const file of ["store.ts", "report.ts"]) assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), /\?\d/, file);
 });

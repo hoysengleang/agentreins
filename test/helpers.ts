@@ -7,7 +7,11 @@ import { mock } from "node:test";
 import { startServer, type ServerOptions } from "../src/server/server.js";
 
 const root = mkdtempSync(join(tmpdir(), "agentreins-test-"));
-process.on("exit", () => rmSync(root, { recursive: true, force: true }));
+process.on("exit", () => {
+  try { rmSync(root, { recursive: true, force: true }); } catch (err) {
+    if (process.platform !== "win32") throw err; // Windows deletes no file that's open, like the history of an office in this process
+  }
+});
 
 /** A fresh temp folder, deleted when the test process exits. */
 export function tempDir(): string {
